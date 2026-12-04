@@ -108,7 +108,7 @@ public class TransactionResponseParticipant
     Span span = isoContext.span();
     Map<String, String> mdc = isoContext.mdc();
 
-    try (SpanInScope spanInScope = tracer.withSpan(span)) {
+    try (SpanInScope _ = tracer.withSpan(span)) {
       IsoCategory isoCategory = completeCorrelation(isoMessage);
       isoMessageLoggerHelper.logIsoMessage(isoMessage, IsoMessageLoggerHelper.INCOMING_ISO);
       isoTransactionExecutor.execute(() -> completeResponse(isoMessage, isoCategory, observation, span, mdc));
@@ -154,8 +154,8 @@ public class TransactionResponseParticipant
     // opening the span/observation scope, so MDCScopeDecorator's traceId/spanId writes land on
     // top instead of being wiped by a subsequent full-map setContextMap.
     MDC.setContextMap(mdc);
-    try (SpanInScope spanInScope = tracer.withSpan(span);
-        Observation.Scope scope = observation.openScope()) {
+    try (SpanInScope _ = tracer.withSpan(span);
+        Observation.Scope _ = observation.openScope()) {
 
       String de37 = IsoFieldHelper.getField(isoMessage, 37);
       String de39 = IsoFieldHelper.getField(isoMessage, 39);

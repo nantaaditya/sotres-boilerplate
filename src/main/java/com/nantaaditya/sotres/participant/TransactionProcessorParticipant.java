@@ -125,7 +125,7 @@ public class TransactionProcessorParticipant
     Span span = isoContext.span();
     Map<String, String> mdc = isoContext.mdc();
 
-    try (SpanInScope spanInScope = tracer.withSpan(span)) {
+    try (SpanInScope _ = tracer.withSpan(span)) {
       IsoCategory isoCategory = (IsoCategory) ctx.channel()
           .attr(AttributeKey.valueOf(CALLBACK_ATTRIBUTE))
           .get();
@@ -175,8 +175,8 @@ public class TransactionProcessorParticipant
     // scope is already open — replaces the whole context map and discards those keys (see
     // docs/POST_MIGRATION_REMEDIATION_PLAN.md Phase 7D).
     MDC.setContextMap(mdc);
-    try (SpanInScope spanInScope = tracer.withSpan(span);
-        Observation.Scope scope = observation.openScope()) {
+    try (SpanInScope _ = tracer.withSpan(span);
+        Observation.Scope _ = observation.openScope()) {
 
       isoMessageLoggerHelper.logIsoMessage(isoMessage, IsoMessageLoggerHelper.INCOMING_ISO);
 

@@ -83,7 +83,7 @@ public class HeaderFilter extends OncePerRequestFilter {
     // Snapshot MDC on entry; the observation scope populates trace/span keys, so restore (or clear)
     // on exit to leave the thread as we found it — matters when virtual threads are disabled.
     Map<String, String> previousMdc = MDC.getCopyOfContextMap();
-    try (Observation.Scope scope = observation.openScope()) {
+    try (Observation.Scope _ = observation.openScope()) {
       filterChain.doFilter(cachedRequest, response);
     } catch (Exception exception) {
       log.error(AppLogMessage.message("#Observation - error").error(exception));

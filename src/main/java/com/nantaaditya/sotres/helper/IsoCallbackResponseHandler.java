@@ -37,7 +37,7 @@ public class IsoCallbackResponseHandler
   protected void channelRead0(ChannelHandlerContext ctx, IsoMessage msg) {
     String selector = IsoFieldHelper.createSelector(msg);
     Span span = tracerHelper.getTracer().nextSpan().name(CALLBACK_NAME).start();
-    try (Tracer.SpanInScope ws = tracerHelper.getTracer().withSpan(span)) {
+    try (Tracer.SpanInScope _ = tracerHelper.getTracer().withSpan(span)) {
       tracerHelper.createTraceContext(msg);
 
       // match is response callback — deliver to the waiting future and classify

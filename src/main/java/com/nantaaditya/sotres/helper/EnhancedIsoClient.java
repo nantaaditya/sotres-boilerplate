@@ -124,8 +124,8 @@ public class EnhancedIsoClient
     Observation observation = isoContext.observation();
     Span span = isoContext.span();
 
-    try (SpanInScope spanInScope = tracer.withSpan(span);
-        Observation.Scope scope = observation.openScope()) {
+    try (SpanInScope _ = tracer.withSpan(span);
+        Observation.Scope _ = observation.openScope()) {
 
       String de37 = IsoFieldHelper.getField(request, 37);
       ObservationHelper.createTransactionContext(observation, de37, IsoFieldHelper.getIsoFeature(request));
