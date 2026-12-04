@@ -145,4 +145,16 @@ class ApiExceptionHandlerTest {
     // the message must still reach the internal audit trail, just never the client
     verify(contextHelper).put(isNull(), contains("unexpected failure"));
   }
+
+  @Test
+  @DisplayName("Throwable without a message -> still code 999, exception type kept for the audit trail")
+  void throwable_nullMessage_returnsInternalErrorAndRecordsExceptionType() {
+    RuntimeException ex = new IllegalStateException();
+
+    Response<Object> response = exceptionHandler.throwable(ex);
+
+    assertThat(response.getResponse().getCode()).isEqualTo(ApiResponseCode.INTERNAL_ERROR.getCode());
+    assertThat(response.getError().getViolations()).isEmpty();
+    verify(contextHelper).put(isNull(), contains(IllegalStateException.class.getName()));
+  }
 }

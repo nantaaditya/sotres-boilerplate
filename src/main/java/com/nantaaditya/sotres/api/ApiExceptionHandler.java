@@ -20,6 +20,7 @@ import java.util.HashMap;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Function;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.log4j.Log4j2;
@@ -70,11 +71,7 @@ public class ApiExceptionHandler {
   @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
   @ExceptionHandler(BadSqlGrammarException.class)
   public Response<Object> sqlException(BadSqlGrammarException ex) {
-    return toBaseErrorResponse(ex, error -> {
-      Map<String, List<String>> errors = Map.of(EXCEPTION_KEY, List.of(ex.getMessage()));
-      Response<Object> response = responseHelper.failed(ApiResponseCode.INTERNAL_ERROR, Collections.emptyMap());
-      return new ErrorResult(errors, response);
-    });
+    return internalError(ex);
   }
 
   @ResponseBody
@@ -171,8 +168,14 @@ public class ApiExceptionHandler {
   @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
   @ExceptionHandler(Throwable.class)
   public Response<Object> throwable(Throwable ex) {
+    return internalError(ex);
+  }
+
+  // the detail goes to the audit trail only, never into the response body
+  private Response<Object> internalError(Throwable ex) {
     return toBaseErrorResponse(ex, error -> {
-      Map<String, List<String>> errors = Map.of(EXCEPTION_KEY, List.of(ex.getMessage()));
+      String detail = Objects.requireNonNullElse(ex.getMessage(), ex.getClass().getName());
+      Map<String, List<String>> errors = Map.of(EXCEPTION_KEY, List.of(detail));
       Response<Object> response = responseHelper.failed(ApiResponseCode.INTERNAL_ERROR, Collections.emptyMap());
       return new ErrorResult(errors, response);
     });
