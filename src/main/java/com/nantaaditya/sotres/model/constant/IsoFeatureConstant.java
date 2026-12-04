@@ -15,9 +15,9 @@ public enum IsoFeatureConstant {
   );
 
   @Getter
-  private Set<String> requests;
+  private final Set<String> requests;
   @Getter
-  private Set<String> responses;
+  private final Set<String> responses;
 
   IsoFeatureConstant(Set<String> requests, Set<String> responses) {
     this.requests = requests;
@@ -25,7 +25,7 @@ public enum IsoFeatureConstant {
   }
 
   public static String getBySelector(String selector) {
-    for (IsoFeatureConstant isoFeatureConstant : IsoFeatureConstant.values()) {
+    for (IsoFeatureConstant isoFeatureConstant : values()) {
       if (isoFeatureConstant.getRequests().contains(selector)
           || isoFeatureConstant.getResponses().contains(selector)) {
         return isoFeatureConstant.name();

@@ -36,8 +36,6 @@ public class IsoCallbackResponseHandler
   @Override
   protected void channelRead0(ChannelHandlerContext ctx, IsoMessage msg) {
     String selector = IsoFieldHelper.createSelector(msg);
-    IsoCategory isoCategory = null;
-
     Span span = tracerHelper.getTracer().nextSpan().name(CALLBACK_NAME).start();
     try (Tracer.SpanInScope ws = tracerHelper.getTracer().withSpan(span)) {
       tracerHelper.createTraceContext(msg);
@@ -47,6 +45,7 @@ public class IsoCallbackResponseHandler
       // cache is warm, and a snapshot would also ignore later reloads
       List<String> registryCallbackSelectors = ConfigGroup.getList(
           systemPropertiesService, ConfigGroup.REGISTRY_CALLBACK_SELECTOR);
+      IsoCategory isoCategory;
       if (registryCallbackSelectors != null && registryCallbackSelectors.contains(selector)) {
         isoCategory = correlationRegistry.complete(msg);
       } else {

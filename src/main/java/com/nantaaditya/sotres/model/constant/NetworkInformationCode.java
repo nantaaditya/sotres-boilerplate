@@ -9,7 +9,7 @@ public enum NetworkInformationCode {
   CUTOVER("201");
 
   @Getter
-  private String code;
+  private final String code;
 
   NetworkInformationCode(String code) {
     this.code = code;

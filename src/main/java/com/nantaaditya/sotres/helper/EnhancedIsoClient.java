@@ -60,7 +60,7 @@ public class EnhancedIsoClient
         // real classification. Insert right after the decoder instead, so classification always
         // happens before any participant sees the message. "iso8583Decoder" is the fixed name
         // Iso8583ChannelInitializer registers the decoder under.
-        pipeline.addAfter("iso8583Decoder", IsoCallbackConstant.CALLBACK_NAME,
+        pipeline.addAfter("iso8583Decoder", CALLBACK_NAME,
             // classify the inbound response (success / late / orphan / external) and deliver
             // it to any waiting CorrelationRegistry future
             new IsoCallbackResponseHandler(

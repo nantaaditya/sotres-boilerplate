@@ -8,7 +8,7 @@ public enum ObservationConstant {
   API_EXTERNAL("api.external"),
   ISO_MESSAGE("iso.message");
 
-  private String name;
+  private final String name;
 
   ObservationConstant(String name) {
     this.name = name;

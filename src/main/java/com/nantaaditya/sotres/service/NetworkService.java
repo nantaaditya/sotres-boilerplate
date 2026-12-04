@@ -71,7 +71,7 @@ public class NetworkService {
   public boolean sendEcho() {
     try {
       if (enhancedIsoClient.isConnected() && healthCheckHelper.isSignedOn()) {
-        IsoMessage request = constructMessage(NetworkInformationCode.ECHO, "Echo");
+        IsoMessage request = constructMessage(NetworkInformationCode.ECHO);
         isoMessageLoggerHelper.logIsoMessage(request, IsoMessageLoggerHelper.OUTGOING_ISO);
         enhancedIsoClient.send(request, isoMessageProperties.network().timeOut(), TimeUnit.MILLISECONDS);
         return true;
@@ -79,7 +79,7 @@ public class NetworkService {
       return false;
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
-      log.error(AppLogMessage.message("#Network - send echo failed. with message : {} , and root cause : {}", e.getMessage()).error(e));
+      log.error(AppLogMessage.message("#Network - send echo failed. with message : {}", e.getMessage()).error(e));
       return false;
     }
   }
@@ -87,7 +87,7 @@ public class NetworkService {
   private void sendMessage(NetworkInformationCode nic, String message) {
     try {
       if (enhancedIsoClient.isConnected()) {
-        IsoMessage request = constructMessage(nic, message);
+        IsoMessage request = constructMessage(nic);
         isoMessageLoggerHelper.logIsoMessage(request, IsoMessageLoggerHelper.OUTGOING_ISO);
         enhancedIsoClient.send(request, isoMessageProperties.network().timeOut(), TimeUnit.MILLISECONDS);
       }
@@ -97,7 +97,7 @@ public class NetworkService {
     }
   }
 
-  private IsoMessage constructMessage(NetworkInformationCode nic, String message) {
+  private IsoMessage constructMessage(NetworkInformationCode nic) {
     IsoMessage isoMessage = this.messageFactoryHelper.getDefaultMessageFactory().newMessage(0x800);
 
     isoMessage.setValue(7, DateTimeHelper.getDateInFormat(

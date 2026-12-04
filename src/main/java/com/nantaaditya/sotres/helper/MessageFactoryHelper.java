@@ -18,16 +18,15 @@ import org.xml.sax.InputSource;
 @Log4j2
 public class MessageFactoryHelper {
 
-  private CustomMessageFactory<IsoMessage> customMessageFactory = null;
-  private J8583MessageFactory j8583MessageFactory = null;
+  private final J8583MessageFactory j8583MessageFactory;
 
   private static final int STAN = 1_000_000;
 
   public MessageFactoryHelper(PackagerConstant packager) {
     try {
-      this.customMessageFactory = getMessageFactory(packager);
-      configureFactory(this.customMessageFactory);
-      this.j8583MessageFactory = new J8583MessageFactory<>(this.customMessageFactory, ISO8583Version.V1987, MessageOrigin.OTHER);
+      CustomMessageFactory<IsoMessage> factory = getMessageFactory(packager);
+      configureFactory(factory);
+      this.j8583MessageFactory = new J8583MessageFactory<>(factory, ISO8583Version.V1987, MessageOrigin.OTHER);
     } catch (IOException e) {
       throw new IllegalStateException("could not initialize packager: " + packager, e);
     }
@@ -45,7 +44,7 @@ public class MessageFactoryHelper {
         : CustomConfigParser.createFromClasspathConfig(packagerKey.getPath());
   }
 
-  private void configureFactory(com.solab.iso8583.MessageFactory<IsoMessage> factory) {
+  private void configureFactory(MessageFactory<IsoMessage> factory) {
     factory.setCharacterEncoding(StandardCharsets.US_ASCII.name());
     factory.setUseBinaryMessages(false);
     factory.setForceSecondaryBitmap(true);
@@ -57,7 +56,7 @@ public class MessageFactoryHelper {
 
   public com.github.kpavlov.jreactive8583.iso.MessageFactory<IsoMessage> createMessageFactory(PackagerConstant packagerKey) {
     try {
-      com.solab.iso8583.MessageFactory<IsoMessage> factory = getMessageFactory(packagerKey);
+      MessageFactory<IsoMessage> factory = getMessageFactory(packagerKey);
       configureFactory(factory);
       return new J8583MessageFactory<>(factory, ISO8583Version.V1987, MessageOrigin.OTHER);
     } catch (IOException e) {

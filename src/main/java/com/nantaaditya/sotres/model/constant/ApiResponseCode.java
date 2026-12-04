@@ -9,9 +9,9 @@ public enum ApiResponseCode {
   INTERNAL_ERROR("999", "internal error"),;
 
   @Getter
-  private String code;
+  private final String code;
   @Getter
-  private String message;
+  private final String message;
 
   ApiResponseCode(String code, String message) {
     this.code = code;
@@ -19,7 +19,7 @@ public enum ApiResponseCode {
   }
 
   public static ApiResponseCode fromCode(String code) {
-    for (ApiResponseCode responseCode : ApiResponseCode.values()) {
+    for (ApiResponseCode responseCode : values()) {
       if (responseCode.getCode().equals(code)) {
         return responseCode;
       }

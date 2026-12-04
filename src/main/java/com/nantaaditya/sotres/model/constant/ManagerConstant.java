@@ -8,7 +8,7 @@ public enum ManagerConstant {
   API("api");
 
   @Getter
-  private String pool;
+  private final String pool;
 
   ManagerConstant(String pool) {
     this.pool =  pool;
@@ -16,7 +16,7 @@ public enum ManagerConstant {
 
   public ManagerConstant getManager(String managerName) {
     ManagerConstant managerConstant = null;
-    for (ManagerConstant c: ManagerConstant.values()) {
+    for (ManagerConstant c: values()) {
       if (StringUtils.equals(managerName, c.getPool())) {
         managerConstant = c;
         break;

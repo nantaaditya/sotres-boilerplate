@@ -120,7 +120,7 @@ public class IsoFieldHelper {
     return createSelector(
         getMTI(isoMessage.getType()),
         getField(isoMessage, 3),
-        IsoFieldHelper.unpackTLV(getField(isoMessage, 48), 2, 2)
+        unpackTLV(getField(isoMessage, 48), 2, 2)
     );
   }
 
@@ -168,7 +168,7 @@ public class IsoFieldHelper {
 
   public static void setApprovalCode(IsoMessage isoMessage, String approvalCode) {
     Optional.ofNullable(approvalCode)
-        .ifPresent(code -> isoMessage.setField(38, IsoType.ALPHA.value(IsoFieldHelper.substring(code,code.length() - 6), 6)));
+        .ifPresent(code -> isoMessage.setField(38, IsoType.ALPHA.value(substring(code,code.length() - 6), 6)));
   }
 
   public static String getIsoFeature(IsoMessage isoMessage) {

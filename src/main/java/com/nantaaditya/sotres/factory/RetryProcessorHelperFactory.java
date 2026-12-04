@@ -27,6 +27,7 @@ public class RetryProcessorHelperFactory implements FactoryBean<RetryProcessorHe
   private static class RetryProcessorHelperImpl implements RetryProcessorHelper {
     private final Map<String, AbstractRetryProcessorService> processors;
 
+    @Override
     public AbstractRetryProcessorService getProcessor(String processType, String processName) {
       return processors.get(getKey(processType, processName));
     }
