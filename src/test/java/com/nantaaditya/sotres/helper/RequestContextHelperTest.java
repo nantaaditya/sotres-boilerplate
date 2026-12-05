@@ -1,6 +1,7 @@
 package com.nantaaditya.sotres.helper;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 
@@ -10,10 +11,12 @@ import com.nantaaditya.sotres.model.dto.RequestContext;
 import com.nantaaditya.sotres.model.dto.RequestContext.Merchant;
 import com.nantaaditya.sotres.model.dto.RequestContext.Reversal;
 import com.nantaaditya.sotres.service.internal.SystemPropertiesService;
+import com.nantaaditya.sotres.support.LogCapture;
 import com.solab.iso8583.IsoMessage;
 import com.solab.iso8583.IsoType;
 import com.solab.iso8583.IsoValue;
 import java.math.BigDecimal;
+import java.time.Duration;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -21,6 +24,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -43,9 +47,9 @@ class RequestContextHelperTest {
 
   @BeforeEach
   void setUp() {
-    // DE4 = amount; DE28 = transaction fee (C-type, 12 chars); DE48 = additional data (empty TLV)
+    // DE4 = amount; DE28 = transaction fee (C + 8 digits); DE48 = additional data (empty TLV)
     lenient().when(de4Field.toString()).thenReturn("000000010000");
-    lenient().when(de28Field.toString()).thenReturn("C00000000000");
+    lenient().when(de28Field.toString()).thenReturn("C00000000");
     lenient().when(de48Field.toString()).thenReturn("");
 
     lenient().when(isoMessage.getType()).thenReturn(0x0200);
@@ -177,6 +181,24 @@ class RequestContextHelperTest {
     assertThat(context.getTransaction().getTransactionAmount()).isEqualByComparingTo(total);
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"X00000100", "c00000100", "C0000100", "C000001000", "C0000010A", "NaN"})
+  @DisplayName("create applies no fee for an unreadable DE28 and warns with the RRN")
+  void create_withUnreadableFee_appliesNoFee(String de28) {
+    when(de28Field.toString()).thenReturn(de28);
+    lenient().when(isoMessage.getField(49)).thenReturn(mockIsoValue("360"));
+    lenient().when(isoMessage.getField(37)).thenReturn(mockIsoValue("rrn000000028"));
+
+    try (LogCapture logs = LogCapture.start()) {
+      RequestContext context = RequestContextHelper.create(isoMessage, systemPropertiesService, null);
+
+      assertThat(context.getTransaction().getTransactionFeeAmount()).isEqualByComparingTo("0.00");
+      assertThat(context.getTransaction().getTransactionAmount()).isEqualByComparingTo("100.00");
+      await().atMost(Duration.ofSeconds(2)).untilAsserted(() ->
+          assertThat(logs.warnings()).anyMatch(warning -> warning.contains("rrn000000028")));
+    }
+  }
+
   @Test
   @DisplayName("create leaves the amounts empty when DE4 is absent")
   void create_withoutDe4_leavesAmountsEmpty() {
@@ -194,42 +216,44 @@ class RequestContextHelperTest {
   }
 
   @Nested
-  @DisplayName("convertAmount(double, int)")
+  @DisplayName("convertAmount(BigDecimal, int)")
   class ConvertAmount {
 
     @Test
     @DisplayName("moves decimal left by fractionDigit for a standard amount")
     void convertAmount_twoFractionDigits_movesDecimalLeft2() {
-      BigDecimal result = RequestContextHelper.convertAmount(100000.0, 2);
+      BigDecimal result = RequestContextHelper.convertAmount(new BigDecimal("100000"), 2);
       assertThat(result).isEqualByComparingTo(new BigDecimal("1000.00"));
     }
 
     @Test
     @DisplayName("moves decimal left by 3 for currencies with 3 fraction digits")
     void convertAmount_threeFractionDigits_movesDecimalLeft3() {
-      BigDecimal result = RequestContextHelper.convertAmount(1000000.0, 3);
+      BigDecimal result = RequestContextHelper.convertAmount(new BigDecimal("1000000"), 3);
       assertThat(result).isEqualByComparingTo(new BigDecimal("1000.00"));
     }
 
     @Test
     @DisplayName("returns zero when amount is 0")
     void convertAmount_zeroAmount_returnsZero() {
-      BigDecimal result = RequestContextHelper.convertAmount(0.0, 2);
+      BigDecimal result = RequestContextHelper.convertAmount(BigDecimal.ZERO, 2);
       assertThat(result).isEqualByComparingTo(BigDecimal.ZERO);
     }
 
-    @Test
-    @DisplayName("returns zero when fractionDigit is less than 1")
-    void convertAmount_zeroFractionDigit_returnsZero() {
-      BigDecimal result = RequestContextHelper.convertAmount(50000.0, 0);
-      assertThat(result).isEqualByComparingTo(BigDecimal.ZERO);
-    }
-
-    @Test
-    @DisplayName("result always has scale of 2 after HALF_UP rounding")
-    void convertAmount_anyValidInput_scaleIsTwo() {
-      BigDecimal result = RequestContextHelper.convertAmount(100001.0, 2);
-      assertThat(result.scale()).isEqualTo(2);
+    @ParameterizedTest(name = "{0} with {1} decimals is {2}")
+    @CsvSource({
+        "50000,  0,  50000",
+        "0,      0,  0",
+        "1235,   3,  1.235",
+        "0,      3,  0.000",
+        "100001, 2,  1000.01",
+        "-150,   2,  -1.50",
+        "50000,  -1, 0.00"
+    })
+    @DisplayName("carries as many decimals as asked for, and a negative count gives zero")
+    void convertAmount_followsTheFractionDigit(BigDecimal minorUnits, int fractionDigit, String expected) {
+      assertThat(RequestContextHelper.convertAmount(minorUnits, fractionDigit))
+          .isEqualTo(new BigDecimal(expected));
     }
   }
 

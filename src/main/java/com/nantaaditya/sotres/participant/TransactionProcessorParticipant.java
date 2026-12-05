@@ -3,6 +3,7 @@ package com.nantaaditya.sotres.participant;
 import com.github.kpavlov.jreactive8583.IsoMessageListener;
 import com.nantaaditya.sotres.helper.HealthCheckHelper;
 import com.nantaaditya.sotres.helper.IsoFieldHelper;
+import com.nantaaditya.sotres.helper.IsoFields;
 import com.nantaaditya.sotres.helper.IsoMessageLoggerHelper;
 import com.nantaaditya.sotres.helper.IsoObservationContext;
 import com.nantaaditya.sotres.helper.IsoResponseSender;
@@ -34,6 +35,7 @@ import io.micrometer.tracing.Tracer.SpanInScope;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.util.AttributeKey;
 import jakarta.validation.constraints.NotNull;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -42,7 +44,6 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import lombok.extern.log4j.Log4j2;
-import org.apache.commons.lang3.StringUtils;
 import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Lazy;
@@ -94,6 +95,8 @@ public class TransactionProcessorParticipant
       @Qualifier(ISO_TRANSACTION_BULKHEAD) Semaphore inFlightBulkhead,
       HealthCheckHelper healthCheckHelper) {
 
+    rejectDuplicateSelectors(transactionHandlers);
+
     this.systemPropertiesService = systemPropertiesService;
     this.transactionHandlers = transactionHandlers;
     this.isoMessageLoggerHelper = isoMessageLoggerHelper;
@@ -115,6 +118,20 @@ public class TransactionProcessorParticipant
         .filter(sender -> sender.getProtocol() == isoMessageProperties.outgoingProtocol())
         .findAny()
         .orElseThrow(() -> new IllegalStateException("no sender protocol strategy found: "+isoMessageProperties.outgoingProtocol()));
+  }
+
+  // two handlers on one selector would leave the choice between them to bean ordering
+  private static void rejectDuplicateSelectors(List<AbstractTransactionHandler> handlers) {
+    Map<String, AbstractTransactionHandler> owners = new HashMap<>();
+    for (AbstractTransactionHandler handler : handlers) {
+      for (String selector : handler.getSelectors()) {
+        AbstractTransactionHandler owner = owners.putIfAbsent(selector, handler);
+        if (owner != null) {
+          throw new IllegalStateException("selector " + selector + " is claimed by both "
+              + owner.getClass().getName() + " and " + handler.getClass().getName());
+        }
+      }
+    }
   }
 
   @Override
@@ -163,7 +180,7 @@ public class TransactionProcessorParticipant
       // logged here, still inside the span scope -- logging after the try block runs after
       // restoreCallerMdc() below has already wiped trace_id/span_id from MDC back to the
       // caller's pre-message state, so it would always log with a null trace/span context.
-      log.info(AppLogMessage.message("#Transaction - message with RRN {} received", IsoFieldHelper.getField(isoMessage, 37)));
+      log.info(AppLogMessage.message("#Transaction - message with RRN {} received", IsoFields.of(isoMessage).rrn()));
     } catch (RejectedExecutionException rejected) {
       handleRejectedTransaction(ctx, isoMessage, rejected, observation, span);
       return false;
@@ -182,16 +199,18 @@ public class TransactionProcessorParticipant
     if (!healthCheckHelper.isSignedOn()) {
       return Optional.of(IsoResponseCode.LINK_DOWN);
     }
-    boolean complete = StringUtils.isNumeric(IsoFieldHelper.getField(isoMessage, 4))
-        && IsoFieldHelper.hasProductIndicator(isoMessage);
-    return complete ? Optional.empty() : Optional.of(IsoResponseCode.FORMAT_ERROR);
+    IsoFields fields = IsoFields.of(isoMessage);
+    boolean wellFormed = fields.hasNumericAmount()
+        && fields.hasProductIndicator()
+        && fields.hasReadableFee();
+    return wellFormed ? Optional.empty() : Optional.of(IsoResponseCode.FORMAT_ERROR);
   }
 
   private void refuse(ChannelHandlerContext ctx, IsoMessage isoMessage,
       RequestContext requestContext, Observation observation, Span span, IsoResponseCode code) {
 
     log.warn(AppLogMessage.message("#Transaction - refusing RRN {} with {}",
-        IsoFieldHelper.getField(isoMessage, 37), code));
+        IsoFields.of(isoMessage).rrn(), code));
     isoMessageLoggerHelper.logIsoMessage(isoMessage, IsoMessageLoggerHelper.INCOMING_ISO);
     ParticipantContext participantContext = new ParticipantContext();
     participantContext.onUpdate(ctx, isoMessage, null, requestContext, observation);
@@ -267,7 +286,7 @@ public class TransactionProcessorParticipant
       RejectedExecutionException rejected, Observation observation, Span span) {
 
     log.error(AppLogMessage.message("#Transaction - executor saturated, shedding RRN {}",
-        IsoFieldHelper.getField(isoMessage, 37)).error(rejected));
+        IsoFields.of(isoMessage).rrn()).error(rejected));
     // only a request has someone waiting for an answer; a reply is dropped
     if (IsoFieldHelper.isMTIRequest(isoMessage.getType())) {
       ParticipantContext participantContext = new ParticipantContext();

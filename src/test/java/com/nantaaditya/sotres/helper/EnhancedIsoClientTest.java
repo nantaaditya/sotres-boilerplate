@@ -152,8 +152,7 @@ class EnhancedIsoClientTest {
   void setUp() {
     lenient().when(correlationRegistry.register(any())).thenReturn(new CompletableFuture<>());
     lenient().when(isoResponseSender.createResponse(request)).thenReturn(errorResponse);
-    // send() calls the static IsoFieldHelper.getIsoFeature(request), which unpacks DE48 (TLV) —
-    // an unstubbed getField(48) returns null and NPEs inside unpackTLV's raw.length() call.
+    // send() refuses a request without a product indicator, so DE48 has to be stubbed
     lenient().when(request.getField(48)).thenReturn(isoValue("PI02QR"));
 
     // send() must read a real Tracer/Span pair off tracerHelper — same collaborators

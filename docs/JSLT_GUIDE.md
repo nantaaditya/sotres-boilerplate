@@ -69,7 +69,7 @@ If DE3 is blank, the processing-code segment becomes `NA`. If DE48 has no `PI` t
 ### Code path
 
 ```
-IsoFieldHelper.createSelector(mti, processingCode, unpackTLV(DE48))
+IsoSelector.of(mti, processingCode, DE48)
   → RequestContext.getSelector()
     → TransactionClient.send(requestContext)
 ```

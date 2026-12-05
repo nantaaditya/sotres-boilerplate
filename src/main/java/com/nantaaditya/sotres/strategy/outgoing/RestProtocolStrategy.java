@@ -2,6 +2,7 @@ package com.nantaaditya.sotres.strategy.outgoing;
 
 import com.nantaaditya.sotres.client.TransactionClient;
 import com.nantaaditya.sotres.helper.IsoFieldHelper;
+import com.nantaaditya.sotres.helper.IsoFields;
 import com.nantaaditya.sotres.helper.IsoResponseSender;
 import com.nantaaditya.sotres.helper.ObservationHelper;
 import com.nantaaditya.sotres.helper.TracerHelper;
@@ -90,7 +91,7 @@ public class RestProtocolStrategy implements SenderProtocolStrategy {
       } else if (isSilentResponseCode(response.getResponseCode())) {
         // decided on the issuer's own code, before mapping: the acquirer is left to reverse
         log.warn(AppLogMessage.message("#Transaction - response code {} is configured as silent, no ISO response sent for RRN {}",
-            response.getResponseCode(), IsoFieldHelper.getField(ctx.getIsoMessage(), 37)));
+            response.getResponseCode(), IsoFields.of(ctx.getIsoMessage()).rrn()));
         ObservationHelper.observeResponse(ctx.getObservation(), response.getResponseCode(), null);
       } else {
         // override response before sending ISO message when necessary
@@ -126,7 +127,7 @@ public class RestProtocolStrategy implements SenderProtocolStrategy {
       // no ISO response on timeout: the downstream may have processed the request, so the acquirer must reverse rather than us guessing a decline
       log.error(AppLogMessage.message(
           "#Transaction - timeout for RRN {}, no ISO response sent (acquirer reverses)",
-          IsoFieldHelper.getField(ctx.getIsoMessage(), 37)).error(throwable));
+          IsoFields.of(ctx.getIsoMessage()).rrn()).error(throwable));
       return;
     }
 

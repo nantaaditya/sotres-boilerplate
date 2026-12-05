@@ -2,7 +2,6 @@ package com.nantaaditya.sotres.helper;
 
 import com.nantaaditya.sotres.model.constant.ConfigGroup;
 import com.nantaaditya.sotres.model.constant.IsoCategory;
-import com.nantaaditya.sotres.model.constant.IsoFeatureConstant;
 import com.nantaaditya.sotres.model.dto.RequestContext;
 import com.nantaaditya.sotres.model.dto.RequestContext.Merchant;
 import com.nantaaditya.sotres.model.dto.RequestContext.Reversal;
@@ -10,12 +9,12 @@ import com.nantaaditya.sotres.model.dto.RequestContext.Transaction;
 import com.nantaaditya.sotres.service.internal.SystemPropertiesService;
 import com.solab.iso8583.IsoMessage;
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.stream.Collectors;
 import org.apache.commons.lang3.StringUtils;
 
+/** Builds the {@link RequestContext} sent downstream from the fields of a message. */
 public class RequestContextHelper {
 
   private static final int DEFAULT_FRACTION_DIGIT = 2;
@@ -27,33 +26,34 @@ public class RequestContextHelper {
       SystemPropertiesService systemPropertiesService,
       IsoCategory isoCategory) {
 
+    IsoFields fields = IsoFields.of(isoMessage);
     RequestContext context = new RequestContext();
-    context.setMti(IsoFieldHelper.getMTI(isoMessage.getType()));
-    context.setCardNo(IsoFieldHelper.getField(isoMessage, 2));
-    context.setProcessingCode(IsoFieldHelper.getField(isoMessage, 3));
-    context.setTransmissionDateTime(IsoFieldHelper.getField(isoMessage, 7));
-    context.setStan(IsoFieldHelper.getField(isoMessage, 11));
-    context.setLocalTransactionTime(IsoFieldHelper.getField(isoMessage, 12));
-    context.setLocalTransactionDate(IsoFieldHelper.getField(isoMessage, 13));
-    context.setExpirationDate(IsoFieldHelper.getField(isoMessage, 14));
-    context.setSettlementDate(IsoFieldHelper.getField(isoMessage, 15));
-    context.setCaptureDate(IsoFieldHelper.getField(isoMessage, 17));
-    context.setPosEntryMode(IsoFieldHelper.getField(isoMessage, 22));
-    context.setAcquiringInstitutionId(IsoFieldHelper.getField(isoMessage, 32));
-    context.setForwardingInstitutionId(IsoFieldHelper.getField(isoMessage, 33));
-    context.setRrn(IsoFieldHelper.getField(isoMessage, 37));
-    context.setCardAcceptorTerminalId(IsoFieldHelper.getField(isoMessage, 41));
-    context.setCardAcceptorId(IsoFieldHelper.getField(isoMessage, 42));
-    context.setAdditionalData(IsoFieldHelper.getField(isoMessage, 48));
-    context.setOriginalDataElement(IsoFieldHelper.getField(isoMessage, 90));
-    context.setIssuerId(IsoFieldHelper.getField(isoMessage, 100));
-    context.setAccountIdentification(IsoFieldHelper.getField(isoMessage, 102));
-    context.setInvoiceNo(IsoFieldHelper.getField(isoMessage, 123));
+    context.setMti(fields.mti());
+    context.setCardNo(fields.cardNo());
+    context.setProcessingCode(fields.processingCode());
+    context.setTransmissionDateTime(fields.transmissionDateTime());
+    context.setStan(fields.stan());
+    context.setLocalTransactionTime(fields.localTransactionTime());
+    context.setLocalTransactionDate(fields.localTransactionDate());
+    context.setExpirationDate(fields.expirationDate());
+    context.setSettlementDate(fields.settlementDate());
+    context.setCaptureDate(fields.captureDate());
+    context.setPosEntryMode(fields.posEntryMode());
+    context.setAcquiringInstitutionId(fields.acquiringInstitutionId());
+    context.setForwardingInstitutionId(fields.forwardingInstitutionId());
+    context.setRrn(fields.rrn());
+    context.setCardAcceptorTerminalId(fields.cardAcceptorTerminalId());
+    context.setCardAcceptorId(fields.cardAcceptorId());
+    context.setAdditionalData(fields.additionalData());
+    context.setOriginalDataElement(fields.originalDataElement());
+    context.setIssuerId(fields.issuerId());
+    context.setAccountIdentification(fields.accountIdentification());
+    context.setInvoiceNo(fields.invoiceNo());
 
-    context.setTransaction(createTransaction(isoMessage, systemPropertiesService));
+    context.setTransaction(createTransaction(fields, systemPropertiesService));
     context.setMerchant(createMerchant(isoMessage));
     context.setReversal(createReversal(isoMessage));
-    context.setIsoFeatureConstant(IsoFeatureConstant.getBySelector(context.getSelector()));
+    context.setIsoFeatureConstant(fields.isoFeature());
 
     if (IsoCategory.LATE_RESPONSE == isoCategory) {
       context.setLateResponse(true);
@@ -78,7 +78,7 @@ public class RequestContextHelper {
   }
 
   private static Transaction createTransaction(
-      IsoMessage isoMessage, SystemPropertiesService systemPropertiesService) {
+      IsoFields fields, SystemPropertiesService systemPropertiesService) {
     Map<String, Integer> currencyFractions = ConfigGroup.getMap(
             systemPropertiesService, ConfigGroup.CURRENCY_FRACTIONS
         )
@@ -86,74 +86,61 @@ public class RequestContextHelper {
         .stream()
         .collect(Collectors.toMap(Entry::getKey, entry -> Integer.parseInt(entry.getValue())));
 
-    String de4 = IsoFieldHelper.getField(isoMessage, 4);
-    String de49 = IsoFieldHelper.getField(isoMessage, 49);
-    String de28 = IsoFieldHelper.getField(isoMessage, 28);
+    String currencyCode = fields.currencyCode();
 
     // requests without DE4 are refused at intake; a reply without it carries no amounts
-    if (StringUtils.isBlank(de4)) {
-      return Transaction.builder().originalCurrencyCode(de49).build();
+    if (StringUtils.isBlank(fields.amount())) {
+      return Transaction.builder().originalCurrencyCode(currencyCode).build();
     }
 
-    double originalAmount = IsoFieldHelper.parse(de4);
-    int fractionDigit = currencyFractions.getOrDefault(de49, DEFAULT_FRACTION_DIGIT);
-
-    // DE28 (transaction fee) is optional in ISO8583 — absent means no fee
-    double transactionFee = 0d;
-    String feeType = null;
-    if (StringUtils.isNotBlank(de28)) {
-      transactionFee = IsoFieldHelper.parse(IsoFieldHelper.substring(de28, 1));
-      feeType = IsoFieldHelper.substring(de28, 0, 1);
-    }
-
-    double transactionAmount = getCalculateTransactionAmount(feeType, originalAmount, transactionFee);
+    int fractionDigit = currencyFractions.getOrDefault(currencyCode, DEFAULT_FRACTION_DIGIT);
+    BigDecimal originalAmount = fields.amountInMinorUnits();
+    BigDecimal signedFee = fields.signedFeeInMinorUnits();
 
     return Transaction.builder()
         .originalAmount(convertAmount(originalAmount, fractionDigit))
-        .transactionFeeAmount(convertAmount(transactionFee, fractionDigit))
-        .transactionAmount(convertAmount(transactionAmount, fractionDigit))
-        .originalCurrencyCode(de49)
+        .transactionFeeAmount(convertAmount(signedFee.abs(), fractionDigit))
+        .transactionAmount(convertAmount(originalAmount.add(signedFee), fractionDigit))
+        .originalCurrencyCode(currencyCode)
         .build();
   }
 
-  private static double getCalculateTransactionAmount(String feeType, double originalAmount, double transactionFee) {
-    return "C".equalsIgnoreCase(feeType) ?
-        (originalAmount + transactionFee) : (originalAmount - transactionFee);
-  }
-
   static Merchant createMerchant(IsoMessage isoMessage) {
-    String de18 = IsoFieldHelper.getField(isoMessage, 18);
-    String de43 = IsoFieldHelper.getField(isoMessage, 43);
+    IsoFields fields = IsoFields.of(isoMessage);
+    String nameLocation = fields.cardAcceptorNameLocation();
 
     return Merchant.builder()
-        .merchantCategoryCode(de18)
-        .merchantName(IsoFieldHelper.substring(de43, 0, 25))
-        .merchantCity(IsoFieldHelper.substring(de43, 25, 38))
-        .merchantCountryCode(IsoFieldHelper.substring(de43, 38, 40))
+        .merchantCategoryCode(fields.merchantCategoryCode())
+        .merchantName(IsoFieldHelper.substring(nameLocation, 0, 25))
+        .merchantCity(IsoFieldHelper.substring(nameLocation, 25, 38))
+        .merchantCountryCode(IsoFieldHelper.substring(nameLocation, 38, 40))
         .build();
   }
 
   static Reversal createReversal(IsoMessage isoMessage) {
-    if (!isoMessage.hasField(90)) return null;
+    IsoFields fields = IsoFields.of(isoMessage);
+    if (!fields.hasOriginalDataElement()) return null;
 
-    String de90 = IsoFieldHelper.getField(isoMessage, 90);
+    String original = fields.originalDataElement();
 
     return Reversal.builder()
-        .originalMti(IsoFieldHelper.substring(de90, 0, 4))
-        .originalStan(IsoFieldHelper.substring(de90, 4, 10))
-        .originalTransmissionDateTime(IsoFieldHelper.substring(de90, 10, 20))
-        .originalAcquiringInstitutionId(IsoFieldHelper.substring(de90, 20, 31))
-        .originalForwardingInstitutionId(IsoFieldHelper.substring(de90, 31, 42))
+        .originalMti(IsoFieldHelper.substring(original, 0, 4))
+        .originalStan(IsoFieldHelper.substring(original, 4, 10))
+        .originalTransmissionDateTime(IsoFieldHelper.substring(original, 10, 20))
+        .originalAcquiringInstitutionId(IsoFieldHelper.substring(original, 20, 31))
+        .originalForwardingInstitutionId(IsoFieldHelper.substring(original, 31, 42))
         .build();
   }
 
-  static BigDecimal convertAmount(double amount, int fractionDigit) {
-    if (fractionDigit < 1 || amount == 0) {
-      return BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+  /**
+   * Places the decimal point where the currency has it, so the result carries exactly
+   * {@code fractionDigit} decimals. A negative count is a configuration mistake and gives zero.
+   */
+  static BigDecimal convertAmount(BigDecimal minorUnits, int fractionDigit) {
+    if (fractionDigit < 0) {
+      return BigDecimal.ZERO.setScale(DEFAULT_FRACTION_DIGIT);
     }
 
-    return BigDecimal.valueOf(amount)
-        .movePointLeft(fractionDigit)
-        .setScale(2, RoundingMode.HALF_UP);
+    return minorUnits.movePointLeft(fractionDigit);
   }
 }

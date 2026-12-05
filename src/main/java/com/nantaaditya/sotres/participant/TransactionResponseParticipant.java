@@ -2,19 +2,17 @@ package com.nantaaditya.sotres.participant;
 
 import com.github.kpavlov.jreactive8583.IsoMessageListener;
 import com.nantaaditya.sotres.helper.CorrelationRegistry;
-import com.nantaaditya.sotres.helper.IsoFieldHelper;
+import com.nantaaditya.sotres.helper.IsoFields;
 import com.nantaaditya.sotres.helper.IsoMessageLoggerHelper;
 import com.nantaaditya.sotres.helper.IsoObservationContext;
 import com.nantaaditya.sotres.helper.IsoResponseSender;
 import com.nantaaditya.sotres.helper.ObservationHelper;
-import com.nantaaditya.sotres.helper.RequestContextHelper;
 import com.nantaaditya.sotres.helper.TracerHelper;
 import com.nantaaditya.sotres.model.constant.ConfigGroup;
 import com.nantaaditya.sotres.model.constant.IsoCallbackConstant;
 import com.nantaaditya.sotres.model.constant.IsoCategory;
 import com.nantaaditya.sotres.model.constant.IsoResponseCode;
 import com.nantaaditya.sotres.model.constant.RegistryType;
-import com.nantaaditya.sotres.model.dto.RequestContext;
 import com.nantaaditya.sotres.model.logger.AppLogMessage;
 import com.nantaaditya.sotres.properties.ClientProperties;
 import com.nantaaditya.sotres.service.internal.SystemPropertiesService;
@@ -92,12 +90,11 @@ public class TransactionResponseParticipant
 
   /**
    * Handle non-network messages when response-registry mode is enabled and the selector is
-   * eligible.
+   * eligible. Runs on the event loop for every inbound message, so it derives the selector only.
    */
   @Override
   public boolean applies(@NotNull IsoMessage isoMessage) {
-    RequestContext requestContext = RequestContextHelper.create(isoMessage, systemPropertiesService, null);
-    return !MTIS.contains(isoMessage.getType()) && isResponseRegistryEnabled(requestContext);
+    return !MTIS.contains(isoMessage.getType()) && isResponseRegistryEnabled(isoMessage);
   }
 
   @Override
@@ -116,7 +113,7 @@ public class TransactionResponseParticipant
       // logged here, still inside the span scope -- logging after the try block runs after
       // restoreCallerMdc() below has already wiped trace_id/span_id from MDC back to the
       // caller's pre-message state, so it would always log with a null trace/span context.
-      log.info(AppLogMessage.message("#Transaction - response message with RRN {} received", IsoFieldHelper.getField(isoMessage, 37)));
+      log.info(AppLogMessage.message("#Transaction - response message with RRN {} received", IsoFields.of(isoMessage).rrn()));
     } catch (RejectedExecutionException rejected) {
       handleRejectedTransaction(isoMessage, rejected, observation, span);
       return false;
@@ -142,7 +139,7 @@ public class TransactionResponseParticipant
       return correlationRegistry.complete(isoMessage);
     } catch (Exception e) {
       log.error(AppLogMessage.message("#Transaction - correlation completion failed for RRN {}",
-          IsoFieldHelper.getField(isoMessage, 37)).error(e));
+          IsoFields.of(isoMessage).rrn()).error(e));
       return null;
     }
   }
@@ -157,17 +154,17 @@ public class TransactionResponseParticipant
     try (SpanInScope _ = tracer.withSpan(span);
         Observation.Scope _ = observation.openScope()) {
 
-      String de37 = IsoFieldHelper.getField(isoMessage, 37);
-      String de39 = IsoFieldHelper.getField(isoMessage, 39);
-      String isoFeatureConstant = IsoFieldHelper.getIsoFeature(isoMessage);
+      String de37 = IsoFields.of(isoMessage).rrn();
+      String de39 = IsoFields.of(isoMessage).responseCode();
+      String isoFeatureConstant = IsoFields.of(isoMessage).isoFeature();
       ObservationHelper.createTransactionContext(observation, de37, isoFeatureConstant);
       isoResponseSender.publishIsoEvent(observation, isoMessage, IsoResponseSender.ISO_RESPONSE_EVENT, IsoMessageLoggerHelper.INCOMING_ISO);
       ObservationHelper.observeResponse(observation, de39, null);
       log.info(AppLogMessage.message("#Transaction - response registry {} completed [{}]",
-          IsoFieldHelper.getCorrelationId(isoMessage), category));
+          IsoFields.of(isoMessage).correlationId(), category));
     } catch (Throwable throwable) {
       log.error(AppLogMessage.message("#Transaction - response registry {} completion failed",
-          IsoFieldHelper.getCorrelationId(isoMessage)).error(throwable));
+          IsoFields.of(isoMessage).correlationId()).error(throwable));
       ObservationHelper.observeResponse(observation, IsoResponseCode.SYSTEM_MALFUNCTION.getCode(), throwable);
     } finally {
       span.end();
@@ -181,17 +178,17 @@ public class TransactionResponseParticipant
   private void handleRejectedTransaction(IsoMessage isoMessage, RejectedExecutionException rejected,
       Observation observation, Span span) {
     log.error(AppLogMessage.message("#Transaction - executor saturated, dropping response completion for RRN {}",
-        IsoFieldHelper.getField(isoMessage, 37)).error(rejected));
+        IsoFields.of(isoMessage).rrn()).error(rejected));
     isoResponseSender.publishIsoEvent(observation, isoMessage, IsoResponseSender.ISO_RESPONSE_EVENT, IsoMessageLoggerHelper.INCOMING_ISO);
     ObservationHelper.observeResponse(observation, IsoResponseCode.SYSTEM_MALFUNCTION.getCode(), rejected);
     observation.stop();
     span.end();
   }
 
-  private boolean isResponseRegistryEnabled(RequestContext requestContext) {
+  private boolean isResponseRegistryEnabled(IsoMessage isoMessage) {
     // read per message, not snapshotted in the constructor, which runs before the config cache is warm
     return RegistryType.RESPONSE == clientProperties.getRegistryType()
         && ConfigGroup.getList(systemPropertiesService, ConfigGroup.REGISTRY_RESPONSE_SELECTOR)
-            .contains(requestContext.getSelector());
+            .contains(IsoFields.of(isoMessage).selector());
   }
 }

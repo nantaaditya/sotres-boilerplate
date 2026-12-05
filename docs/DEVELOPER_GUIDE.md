@@ -44,7 +44,7 @@ transformed by JSLT, POSTed to a REST backend, and the REST reply is converted b
                                          • build RequestContext, compute selector
                                          • start Observation `iso.message` + span
                                          • not signed on → DE39 91, stop here
-                                         • request without numeric DE4 or DE48 PI → DE39 30, stop here
+                                         • request without numeric DE4 or DE48 PI, or with an unreadable DE28 → DE39 30, stop here
                                          • hand off ─────────────┐
                                     ─────────────────────────────┼────────────────────
                                     virtual thread (isoTransactionAsyncTaskExecutor)
@@ -88,7 +88,7 @@ numbered sections.
 
 | # | Step | Where | Section |
 |---|---|---|---|
-| 1 | Decide the **selector** the message will produce (e.g. `20.97-E001` for a `0200`, DE3 `97xxxx`, DE48 `PI=E001`) | `IsoFieldHelper.createSelector` | [6](#6-customizing-the-selector) |
+| 1 | Decide the **selector** the message will produce (e.g. `20.97-E001` for a `0200`, DE3 `97xxxx`, DE48 `PI=E001`) | `IsoSelector.of` | [6](#6-customizing-the-selector) |
 | 2 | Make sure the fields you need exist in the packager XML | `src/main/resources/default-packager.xml` | [4](#4-adding-another-iso8583-packager) |
 | 3 | Write a handler whose `getSelectors()` contains that selector | new `@Component` extending `AbstractTransactionHandler` | [9](#9-extending-abstracttransactionhandler) |
 | 4 | Insert DB rows: `endpoint_path/mapping`, `client_spec_request`, `client_spec_response` | `system_properties` | [5](#5-system-properties-configgroup), [7](#7-jslt-mapping) |
@@ -286,9 +286,11 @@ Put it next to the default one, e.g. `src/main/resources/acquirer-b-packager.xml
 Notes learned from `default-packager.xml`:
 - Response MTIs `extends` their request MTI so `createResponse` can echo fields. `0210` extends `0110`, which extends `0100`, and so on.
 - Every MTI your handlers receive **and** every response you send must have a `<parse>` entry, including reversals (`0420/0430/…`) if you use them.
-- The codebase reads fixed DEs by number in `RequestContextHelper` (DE2, 3, 4, 7, 11–15, 17, 18, 22, 28, 32, 33, 37, 41–43, 48, 49, 90, 100, 102, 123).
-  If your packager moves business data elsewhere, change `RequestContextHelper` and `RequestContext` — they are the single translation point.
-- DE48 is parsed as **TLV with 2-char tags and 2-digit lengths** (`IsoFieldHelper.unpackTLV(raw, 2, 2)`), and the `PI` tag feeds the selector. A different DE48 layout needs a different parser — see [§6](#6-customizing-the-selector).
+- The codebase reads fixed DEs through `helper/IsoFields`, a read view with one named accessor per data element (DE2, 3, 4, 7, 11–15, 17, 18, 22, 28, 32, 33, 37–39, 41–43, 48, 49, 70, 90, 100, 102, 123).
+  An absent element reads as `null`. If your packager moves business data elsewhere, change the accessor there; `RequestContextHelper` maps the view onto `RequestContext`.
+  To read another element, add a named accessor to `IsoFields` instead of calling `getField` with a number.
+- DE48 is parsed as **TLV with 2-char tags and 2-digit lengths** (`model/dto/AdditionalData`), and the `PI` tag feeds the selector. `AdditionalData.parse` throws on an unreadable value; `tagsOrEmpty` reads it as no tags, for routing. A different DE48 layout is changed in that class — see [§6](#6-customizing-the-selector).
+- **DE4** counts as an amount only when it is all digits (minor units). **DE28** is optional; when present it must be `C` or `D` followed by exactly eight digits. A request with anything else (including an empty or blank value, or a lowercase letter) is refused with DE39 `30`; a reply is processed without the fee.
 
 ### Step 2 — register it
 
@@ -411,25 +413,27 @@ observability feature names. The default shape is:
 {MTI chars 1–2}.{DE3 chars 0–2}-{DE48 PI tag}          e.g. 0200 / 970000 / PI=E001   →   20.97-E001
 ```
 
-Code path: `RequestContext.getSelector()` and `IsoFieldHelper.createSelector(IsoMessage)` both delegate to
-`IsoFieldHelper.createSelector(String mti, String processingCode, Map<String,String> tlv)` — **that one method is the single place to change.**
+Code path: `RequestContext.getSelector()` and `IsoFields.selector()` both delegate to
+`IsoSelector.of(String mti, String processingCode, String additionalData)` (`model/dto/IsoSelector`) — **that one method is the single place to change.**
 (`RequestContext.getSelector()` even carries a `// TODO: change this mapping` marker.)
 
 ### Example — include DE18 (merchant category) so two merchant types route differently
 
-```java
-// IsoFieldHelper.java  — extend the 3-arg method, or add an overload used by both callers
-public static String createSelector(String mti, String processingCode, Map<String, String> tlv) {
-  StringBuilder sb = new StringBuilder();
-  sb.append(substring(mti, 1, 3)).append('.');
-  sb.append(StringUtils.isNotBlank(processingCode) ? substring(processingCode, 0, 2) : "NA");
-  sb.append('-').append(tlv.getOrDefault("PI", "NA"));
-  return sb.toString();
-}
-```
+DE18 is not among the current arguments, so the signature **and both callers** change:
 
-If the new component is not derivable from `(mti, processingCode, tlv)`, change the signature **and both callers**
-(`RequestContext.getSelector` has the full context; `createSelector(IsoMessage)` has the raw message).
+```java
+// IsoSelector.java
+public static String of(String mti, String processingCode, String additionalData, String merchantCategoryCode) {
+  String messageClass = StringUtils.isBlank(mti) ? mti : mti.substring(1, 3);
+  String transactionType = StringUtils.isBlank(processingCode) ? MISSING : processingCode.substring(0, 2);
+  return messageClass + "." + transactionType + "-" + AdditionalData.productIndicator(additionalData, MISSING)
+      + "-" + StringUtils.defaultIfBlank(merchantCategoryCode, MISSING);
+}
+
+// IsoFields.selector()          → IsoSelector.of(mti(), processingCode(), additionalData(), merchantCategoryCode())
+// RequestContext.getSelector()  → IsoSelector.of(mti, processingCode, additionalData,
+//                                     merchant == null ? null : merchant.getMerchantCategoryCode())
+```
 
 ### Checklist when the selector format changes
 
@@ -441,18 +445,18 @@ Everything that stores a selector string must move together:
 | `system_properties`: `endpoint_path/mapping`, `client_spec_request`, `client_spec_response` | selector keys |
 | `system_properties`: `registry/callback_selector`, `registry/response_selector` | selector lists |
 | `IsoFeatureConstant` request/response sets | selector strings (they are matched with `contains`) |
-| Unit tests | `IsoFieldHelperTest`, `RequestContextHelperTest`, and any E2E that hardcodes `20.97-E001`-style selectors (`E2eTestConfig`) |
+| Unit tests | `IsoSelectorTest`, `IsoFieldsTest`, `IsoFieldCharacterizationTest`, `RequestContextHelperTest`, and any E2E that hardcodes `20.97-E001`-style selectors (`E2eTestConfig`) |
 
 ### Things to know before you change it
 
 - **Request and response get different selectors by design.** MTI `0200` → `20`, its reply `0210` → `21`. That is why the callback/response lists
   contain `21.xx-…` and `IsoFeatureConstant` has separate `requests`/`responses` sets.
-- **The correlation ID is a different thing.** `IsoFieldHelper.getCorrelationId` is `PI.DE3[0..2]|STAN-RRN-DE7`. Changing the selector does not change it,
+- **The correlation ID is a different thing.** `IsoFields.correlationId()` is `PI.DE3[0..2]|STAN-RRN-DE7`. Changing the selector does not change it,
   and a reply must echo DE3/7/11/37/48-PI of its request or it will be an `ORPHAN` ([§8](#8-response-mode-vs-callback-mode)).
-- **A transaction must carry a numeric DE4 and a DE48 TLV with a `PI` tag.** An inbound request without them is answered DE39 `30`, and
+- **A transaction must carry a numeric DE4 and a DE48 TLV with a `PI` tag.** An inbound request without them, or with an unreadable DE28, is answered DE39 `30`, and
   `EnhancedIsoClient.send`/`sendWithCallback` throw `IllegalArgumentException` for an outbound one without `PI`. Network messages are exempt.
   Replies are never refused: without DE4 their `RequestContext` carries no amounts.
-- **Malformed TLV still throws from `RequestContext.getAdditionalDataMap()`** (`unpackTLV`). Selector and correlation ID treat it as "no `PI`".
+- **Malformed TLV still throws from `RequestContext.getAdditionalDataMap()`** (`AdditionalData.parse`). Selector and correlation ID treat it as "no `PI`".
 
 ---
 
@@ -476,7 +480,7 @@ the backend must already reply in `ResponseContext` shape.
 Available paths are the `RequestContext` fields (`src/main/java/.../model/dto/RequestContext.java`): `.mti .cardNo .processingCode .stan .rrn
 .additionalData .cardAcceptorTerminalId .cardAcceptorId …`, plus the nested objects `.transaction.{originalAmount, transactionFeeAmount,
 transactionAmount, originalCurrencyCode}`, `.merchant.{merchantCategoryCode, merchantName, merchantCity, merchantCountryCode}`,
-`.reversal.{originalMti, originalStan, …}`. Amounts are already converted to decimals using `currency/fractions`.
+`.reversal.{originalMti, originalStan, …}`. Amounts are already converted to decimals using `currency/fractions`: each carries exactly as many decimals as the DE49 currency is configured with (`360:2` → `1500.00`, `414:3` → `1.235`, `392:0` → `150000`); a currency that is not configured uses 2.
 
 ```sql
 INSERT INTO system_properties (group_id, property_id, property_value) VALUES (
@@ -521,7 +525,8 @@ INSERT INTO system_properties (group_id, property_id, property_value) VALUES (
    }');
 ```
 
-`approvalCode` is written to DE38 by `RestProtocolStrategy.handleResponse`.
+`approvalCode` is written to DE38 by `RestProtocolStrategy.handleResponse`. DE38 is exactly six characters: a shorter code is padded with zeros on the left,
+a longer one keeps its last six, a blank one becomes `000000` (logged at `WARN` with the RRN), and no `approvalCode` leaves DE38 untouched.
 
 > **Doc drift to be aware of:** the response-template example and the reload command in `JSLT_GUIDE.md` predate this behaviour
 > (the example emits flat `responseCode`/`responseMessage`; the reload example uses `POST /internal-api/system-properties/_reload`, but the real
@@ -560,7 +565,7 @@ Details: `docs/SPRING_BOOT_4_MIGRATION_PLAN.md`; cost: `docs/BENCHMARK_JSLT.md`.
 Both modes answer the question: *"I sent an ISO request **to** the switch — how do I match the reply?"* One primitive, `CorrelationRegistry`,
 backs both; `client.registry-type` (`CLIENT_REGISTRY_TYPE`) chooses the behaviour and is read once at startup.
 
-**Correlation id** (`IsoFieldHelper.getCorrelationId`): `<PI>.<DE3[0..2]>|<STAN>-<RRN>-<DE7>`. The switch must echo these fields in the reply.
+**Correlation id** (`IsoFields.correlationId()`): `<PI>.<DE3[0..2]>|<STAN>-<RRN>-<DE7>`. The switch must echo these fields in the reply.
 **Both windows are TTL-only caches** (no size cap — an early eviction would drop a live correlation):
 
 | Window | TTL | Meaning |
@@ -619,7 +624,7 @@ check the `IsoType` helpers against your packager.)
 
 ```java
 IsoMessage reply = isoClient.send(req, Duration.ofSeconds(10));      // blocks this virtual thread
-String de39 = IsoFieldHelper.getField(reply, 39);                    // "68" on timeout, "96" on error
+String de39 = IsoFields.of(reply).responseCode();                     // "68" on timeout, "96" on error
 ```
 Keep `Duration` below `flight-queue-time-out` (15 s) — beyond it the registry has already expired the future.
 
@@ -646,8 +651,8 @@ public abstract class AbstractTransactionHandler {
 ```
 
 **Discovery and routing.** `TransactionProcessorParticipant` is constructed with `List<AbstractTransactionHandler>`, so *any Spring bean* extending
-the class is picked up — no registration. It picks the **first** handler whose `getSelectors()` contains `requestContext.getSelector()`; do not give two
-handlers the same selector (order is unspecified). No match → DE39 `92`.
+the class is picked up — no registration. It picks the handler whose `getSelectors()` contains `requestContext.getSelector()`. Two
+handlers claiming the same selector fail the startup with an `IllegalStateException` naming both. No match → DE39 `92`.
 
 **Lifecycle** (all on a virtual thread, inside the span/observation scope and holding a bulkhead permit):
 
@@ -1052,9 +1057,9 @@ Ordered roughly by how likely they are to cost you a day.
 | I want to… | Edit |
 |---|---|
 | support a new transaction type | handler bean + DB rows + `IsoFeatureConstant` + `ExternalFeatureConstant` |
-| change how selectors are built | `IsoFieldHelper.createSelector` (+ everything in the §6 checklist) |
+| change how selectors are built | `IsoSelector.of` (+ everything in the §6 checklist) |
 | use a different wire format | new XML + `PackagerConstant` + `PackagerConfiguration` (+ `MessageFactoryHelper.configureFactory`) |
-| change DE → field parsing | `RequestContextHelper` / `RequestContext` |
+| change DE → field parsing | `IsoFields` (reading and validity rules) / `RequestContextHelper` (mapping onto `RequestContext`) |
 | call a non-REST backend | new `SenderProtocolStrategy` + `outgoing-protocol` |
 | call a second REST backend | `client.configurations.<n>` + `apps.retry.configurations.<n>` + a `BaseClient` subclass |
 | tune throughput / back-pressure | `apps.async.configurations.isoTransaction`, `apps.bulkhead`, `participant.configuration.pool` |
@@ -1084,6 +1089,7 @@ Full request/response bodies: [`API_REFERENCE.md`](API_REFERENCE.md).
 
 | Code | Constant | When |
 |---|---|---|
+| `30` | `FORMAT_ERROR` | inbound request without a numeric DE4 or a DE48 `PI`, or with an unreadable DE28 |
 | `92` | `UNABLE_TO_ROUTE_TRANSACTION` | no handler for the selector |
 | `96` | `SYSTEM_MALFUNCTION` | executor/bulkhead shed; unmapped or missing downstream code; `TransactionException` (non-timeout); response-write failure |
 | `68` | `SUSPEND_TRANSACTION` | `EnhancedIsoClient.send` (RESPONSE mode) timed out waiting for a reply |
@@ -1103,7 +1109,7 @@ configuration/   Spring wiring (CoreConfiguration, AsyncTask, Bulkhead, RetryTem
 participant/     Netty-facing listeners (Transaction, TransactionResponse, Network)
 strategy/        YOUR extension points: transaction/ (handlers), outgoing/ (protocols)
 client/          outbound REST (BaseClient, TransactionClient)
-helper/          RequestContextHelper, IsoFieldHelper, CorrelationRegistry, EnhancedIsoClient, JsltTransformationHelper, RestSender, …
+helper/          IsoFields, RequestContextHelper, IsoFieldHelper (MTI, DE38), CorrelationRegistry, EnhancedIsoClient, JsltTransformationHelper, RestSender, …
 model/constant/  enums that drive behaviour: ConfigGroup, TemplateGroup, *FeatureConstant, ObservationConstant, PackagerConstant, RegistryType …
 service/         SystemPropertiesService, DeadLetterProcessService, AbstractRetryProcessorService
 listener/        RestSenderRetryListener (dead-letter producer), ObservationListener

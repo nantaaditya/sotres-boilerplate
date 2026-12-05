@@ -2,7 +2,7 @@
 
 | Field | Value |
 |-------|-------|
-| **Status** | Proposed (2026-12-05), branch pushed, awaiting pull request review and merge |
+| **Status** | Accepted (2026-12-05), merged to `master` in pull request #3 |
 | **Deciders** | to be filled in at review |
 | **Technical story** | No ticket (tracker link to be filled in at review) |
 | **Service** | `sotres` (So-T-Res, ISO 8583 to REST API) |

@@ -75,7 +75,7 @@ public final class IsoMessages {
 
   /**
    * 0210 reply carrying the same DE3/DE7/DE11/DE37/DE48 as {@code request}, so
-   * {@code CorrelationRegistry}/{@code IsoFieldHelper.getCorrelationId} matches it back to a
+   * {@code CorrelationRegistry}/{@code IsoFields.correlationId} matches it back to a
    * request sent via {@code EnhancedIsoClient.sendWithCallback}.
    */
   public static IsoMessage callbackReply(IsoMessage request, String productIndicator, String responseCode) {

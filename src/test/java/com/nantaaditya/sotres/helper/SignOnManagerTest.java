@@ -47,7 +47,7 @@ class SignOnManagerTest {
     manager(true).onConnected(channel);
 
     IsoMessage sent = channel.readOutbound();
-    assertThat(IsoFieldHelper.getField(sent, 70)).isEqualTo("001");
+    assertThat(IsoFields.of(sent).networkManagementCode()).isEqualTo("001");
   }
 
   @Test
@@ -397,7 +397,7 @@ class SignOnManagerTest {
   private int sentCount() {
     int count = 0;
     for (IsoMessage sent = channel.readOutbound(); sent != null; sent = channel.readOutbound()) {
-      sentStans.add(IsoFieldHelper.getField(sent, 11));
+      sentStans.add(IsoFields.of(sent).stan());
       count++;
     }
     return count;

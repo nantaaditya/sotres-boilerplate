@@ -1,6 +1,8 @@
 package com.nantaaditya.sotres.participant;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -167,7 +169,7 @@ class TransactionProcessorParticipantTest {
     lenient().when(msg.getField(48)).thenReturn(isoValue("PI02QR"));
     lenient().when(msg.getField(3)).thenReturn(isoValue("000000"));
     lenient().when(msg.getField(4)).thenReturn(isoValue("100000"));
-    lenient().when(msg.getField(28)).thenReturn(isoValue("C000000"));
+    lenient().when(msg.getField(28)).thenReturn(isoValue("C00000000"));
     lenient().when(msg.getField(49)).thenReturn(isoValue("360"));
     lenient().when(msg.getField(7)).thenReturn(isoValue("0615103045"));
     lenient().when(msg.getField(11)).thenReturn(isoValue("123456"));
@@ -326,6 +328,38 @@ class TransactionProcessorParticipantTest {
   }
 
   @Nested
+  @DisplayName("handler selectors")
+  class HandlerSelectors {
+
+    @Test
+    @DisplayName("two handlers on the same selector fail the startup, naming the selector")
+    void duplicateSelector_failsStartup() {
+      AbstractTransactionHandler first = mock(AbstractTransactionHandler.class);
+      AbstractTransactionHandler second = mock(AbstractTransactionHandler.class);
+      when(first.getSelectors()).thenReturn(Set.of("20.00-QR"));
+      when(second.getSelectors()).thenReturn(Set.of("20.01-QR", "20.00-QR"));
+      List<AbstractTransactionHandler> handlers = List.of(first, second);
+      Semaphore bulkhead = new Semaphore(1);
+
+      assertThatThrownBy(() -> buildParticipant(handlers, bulkhead))
+          .isInstanceOf(IllegalStateException.class)
+          .hasMessageContaining("20.00-QR");
+    }
+
+    @Test
+    @DisplayName("handlers on different selectors are accepted")
+    void distinctSelectors_start() {
+      AbstractTransactionHandler first = mock(AbstractTransactionHandler.class);
+      AbstractTransactionHandler second = mock(AbstractTransactionHandler.class);
+      when(first.getSelectors()).thenReturn(Set.of("20.00-QR"));
+      when(second.getSelectors()).thenReturn(Set.of("20.01-QR"));
+      List<AbstractTransactionHandler> handlers = List.of(first, second);
+
+      assertThatCode(() -> buildParticipant(handlers, new Semaphore(1))).doesNotThrowAnyException();
+    }
+  }
+
+  @Nested
   @DisplayName("onMessage — incomplete transaction request")
   class IncompleteRequest {
 
@@ -353,6 +387,66 @@ class TransactionProcessorParticipantTest {
       lenient().when(msg.getField(48)).thenReturn(additionalData);
 
       assertRejectedAsFormatError();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"X00000100", "c00000100", "d00000100", "C0000100", "C000001000",
+        "C0000010A", "00000100", "         ", ""})
+    @DisplayName("a DE28 that is not C or D followed by eight digits is answered with 30")
+    @SuppressWarnings("unchecked")
+    void unreadableFee_isRejected(String de28) {
+      when(msg.getType()).thenReturn(0x200);
+      // LLVAR, as on the wire: the field can be present and empty
+      IsoValue<Object> fee = new IsoValue<>(IsoType.LLVAR, de28);
+      lenient().when(msg.getField(28)).thenReturn(fee);
+
+      assertRejectedAsFormatError();
+    }
+
+    @Test
+    @DisplayName("a reversal advice with an unreadable DE28 is answered with 30")
+    @SuppressWarnings("unchecked")
+    void unreadableFeeOnAdvice_isRejected() {
+      when(msg.getType()).thenReturn(0x420);
+      IsoValue<Object> fee = isoValue("X00000100");
+      lenient().when(msg.getField(28)).thenReturn(fee);
+
+      assertRejectedAsFormatError();
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"C00000100", "D00000100"})
+    @DisplayName("a request with an absent or well formed DE28 is sent downstream")
+    @SuppressWarnings("unchecked")
+    void readableFee_isSentDownstream(String de28) {
+      when(msg.getType()).thenReturn(0x200);
+      IsoValue<Object> fee = de28 == null ? null : isoValue(de28);
+      lenient().when(msg.getField(28)).thenReturn(fee);
+
+      assertSentDownstream("20.00-QR");
+    }
+
+    @Test
+    @DisplayName("a reply with an unreadable DE28 is sent downstream")
+    @SuppressWarnings("unchecked")
+    void replyWithUnreadableFee_isSentDownstream() {
+      when(msg.getType()).thenReturn(0x210);
+      IsoValue<Object> fee = isoValue("X00000100");
+      lenient().when(msg.getField(28)).thenReturn(fee);
+
+      assertSentDownstream("21.00-QR");
+    }
+
+    private void assertSentDownstream(String selector) {
+      when(routableHandler.getSelectors()).thenReturn(Set.of(selector));
+      when(routableHandler.execute(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+      buildParticipant(List.of(routableHandler), new Semaphore(1)).onMessage(ctx, msg);
+
+      verify(senderProtocolStrategy).send(any(), any(), any());
+      verify(isoResponseSender, never())
+          .sendResponseWithObservation(any(ParticipantContext.class), eq("30"), isNull());
     }
 
     @Test
