@@ -2,6 +2,7 @@ package com.nantaaditya.sotres.e2e;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalToJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
@@ -17,6 +18,7 @@ import com.nantaaditya.sotres.e2e.support.IsoMessages;
 import com.nantaaditya.sotres.model.constant.ConfigGroup;
 import com.nantaaditya.sotres.service.internal.SystemPropertiesService;
 import com.solab.iso8583.IsoMessage;
+import com.solab.iso8583.IsoType;
 import java.time.Duration;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterAll;
@@ -217,6 +219,84 @@ class IsoToRestE2eTest extends BaseIntegrationTest {
 
     assertThat(reply).as("0210 reply").isNotNull();
     assertThat(str(reply, 39)).as("DE39 response code").isEqualTo("92");
+  }
+
+  @Test
+  @DisplayName("0200 passed through: the downstream body is exactly the RequestContext read from the wire")
+  void downstreamBodyCarriesEveryField() throws InterruptedException {
+    DOWNSTREAM.stubFor(post(urlEqualTo("/api/passthrough"))
+        .willReturn(aResponse()
+            .withHeader("Content-Type", "application/json")
+            .withBody("{\"response\":{\"code\":\"00\"}}")));
+
+    String rrn = "RRN000000009";
+    String stan = nextStan();
+    IsoMessage request = IsoMessages.authRequest("4111111111111111", "980000", 2500, stan, rrn, "E002");
+    request.setValue(7, "1205103045", IsoType.NUMERIC, 10);
+    request.setValue(14, "2812", IsoType.NUMERIC, 4);
+    request.setValue(15, "0616", IsoType.NUMERIC, 4);
+    request.setValue(17, "0617", IsoType.NUMERIC, 4);
+    request.setValue(18, "5411", IsoType.NUMERIC, 4);
+    request.setValue(22, "051", IsoType.NUMERIC, 3);
+    request.setValue(28, "C00000250", IsoType.LLVAR, 9);
+    request.setValue(32, "9999", IsoType.LLVAR, 11);
+    request.setValue(33, "8888", IsoType.LLVAR, 11);
+    request.setValue(43, String.format("%-25s%-13s%s", "TOKO SEJAHTERA", "JAKARTA", "ID"), IsoType.ALPHA, 40);
+    request.setValue(48, "PI04E002AB03XYZ", IsoType.LLLVAR, 999);
+    request.setValue(100, "7777", IsoType.LLVAR, 11);
+    request.setValue(102, "1234567890", IsoType.LLVAR, 28);
+    request.setValue(123, "INV0000001ORG0000001", IsoType.LLLVAR, 20);
+
+    ISO_HOST.send(request);
+
+    assertThat(ISO_HOST.awaitMessage(
+        m -> m.getType() == 0x210 && rrn.equals(str(m, 37)), Duration.ofSeconds(10))).as("0210 reply").isNotNull();
+
+    String expected = """
+        {
+          "mti": "0200",
+          "cardNo": "4111111111111111",
+          "processingCode": "980000",
+          "transmissionDateTime": "1205103045",
+          "stan": "%s",
+          "localTransactionTime": "103045",
+          "localTransactionDate": "0615",
+          "expirationDate": "2812",
+          "settlementDate": "0616",
+          "captureDate": "0617",
+          "posEntryMode": "051",
+          "acquiringInstitutionId": "9999",
+          "forwardingInstitutionId": "8888",
+          "rrn": "RRN000000009",
+          "cardAcceptorTerminalId": "TERM0001        ",
+          "cardAcceptorId": "MERCHANT0000001",
+          "additionalData": "PI04E002AB03XYZ",
+          "issuerId": "7777",
+          "accountIdentification": "1234567890",
+          "invoiceNo": "INV0000001ORG0000001",
+          "lateResponse": false,
+          "orphanResponse": false,
+          "externalRequest": true,
+          "callbackResponse": false,
+          "transaction": {
+            "originalAmount": 25.00,
+            "originalCurrencyCode": "360",
+            "transactionFeeAmount": 2.50,
+            "transactionAmount": 27.50
+          },
+          "merchant": {
+            "merchantCategoryCode": "5411",
+            "merchantName": "TOKO SEJAHTERA           ",
+            "merchantCity": "JAKARTA      ",
+            "merchantCountryCode": "ID"
+          }
+        }
+        """.formatted(stan);
+    DOWNSTREAM.verify(postRequestedFor(urlEqualTo("/api/passthrough"))
+        .withRequestBody(equalToJson(expected, false, false)));
+    // equalToJson compares numbers by value; the two decimals on the wire are part of the contract
+    assertThat(DOWNSTREAM.findAll(postRequestedFor(urlEqualTo("/api/passthrough"))).getFirst().getBodyAsString())
+        .contains("\"originalAmount\":25.00", "\"transactionFeeAmount\":2.50", "\"transactionAmount\":27.50");
   }
 
   private static String str(IsoMessage message, int field) {
