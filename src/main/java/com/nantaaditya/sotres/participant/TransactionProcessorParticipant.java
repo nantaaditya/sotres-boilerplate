@@ -34,6 +34,7 @@ import io.micrometer.tracing.Tracer.SpanInScope;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.util.AttributeKey;
 import jakarta.validation.constraints.NotNull;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -94,6 +95,8 @@ public class TransactionProcessorParticipant
       @Qualifier(ISO_TRANSACTION_BULKHEAD) Semaphore inFlightBulkhead,
       HealthCheckHelper healthCheckHelper) {
 
+    rejectDuplicateSelectors(transactionHandlers);
+
     this.systemPropertiesService = systemPropertiesService;
     this.transactionHandlers = transactionHandlers;
     this.isoMessageLoggerHelper = isoMessageLoggerHelper;
@@ -115,6 +118,20 @@ public class TransactionProcessorParticipant
         .filter(sender -> sender.getProtocol() == isoMessageProperties.outgoingProtocol())
         .findAny()
         .orElseThrow(() -> new IllegalStateException("no sender protocol strategy found: "+isoMessageProperties.outgoingProtocol()));
+  }
+
+  // two handlers on one selector would leave the choice between them to bean ordering
+  private static void rejectDuplicateSelectors(List<AbstractTransactionHandler> handlers) {
+    Map<String, AbstractTransactionHandler> owners = new HashMap<>();
+    for (AbstractTransactionHandler handler : handlers) {
+      for (String selector : handler.getSelectors()) {
+        AbstractTransactionHandler owner = owners.putIfAbsent(selector, handler);
+        if (owner != null) {
+          throw new IllegalStateException("selector " + selector + " is claimed by both "
+              + owner.getClass().getName() + " and " + handler.getClass().getName());
+        }
+      }
+    }
   }
 
   @Override

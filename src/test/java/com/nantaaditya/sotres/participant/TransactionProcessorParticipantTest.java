@@ -1,6 +1,8 @@
 package com.nantaaditya.sotres.participant;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -322,6 +324,38 @@ class TransactionProcessorParticipantTest {
 
       verify(isoResponseSender, never())
           .sendResponseWithObservation(any(ParticipantContext.class), eq("91"), isNull());
+    }
+  }
+
+  @Nested
+  @DisplayName("handler selectors")
+  class HandlerSelectors {
+
+    @Test
+    @DisplayName("two handlers on the same selector fail the startup, naming the selector")
+    void duplicateSelector_failsStartup() {
+      AbstractTransactionHandler first = mock(AbstractTransactionHandler.class);
+      AbstractTransactionHandler second = mock(AbstractTransactionHandler.class);
+      when(first.getSelectors()).thenReturn(Set.of("20.00-QR"));
+      when(second.getSelectors()).thenReturn(Set.of("20.01-QR", "20.00-QR"));
+      List<AbstractTransactionHandler> handlers = List.of(first, second);
+      Semaphore bulkhead = new Semaphore(1);
+
+      assertThatThrownBy(() -> buildParticipant(handlers, bulkhead))
+          .isInstanceOf(IllegalStateException.class)
+          .hasMessageContaining("20.00-QR");
+    }
+
+    @Test
+    @DisplayName("handlers on different selectors are accepted")
+    void distinctSelectors_start() {
+      AbstractTransactionHandler first = mock(AbstractTransactionHandler.class);
+      AbstractTransactionHandler second = mock(AbstractTransactionHandler.class);
+      when(first.getSelectors()).thenReturn(Set.of("20.00-QR"));
+      when(second.getSelectors()).thenReturn(Set.of("20.01-QR"));
+      List<AbstractTransactionHandler> handlers = List.of(first, second);
+
+      assertThatCode(() -> buildParticipant(handlers, new Semaphore(1))).doesNotThrowAnyException();
     }
   }
 
