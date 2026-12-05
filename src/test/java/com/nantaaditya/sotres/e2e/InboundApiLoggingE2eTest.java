@@ -1,8 +1,10 @@
 package com.nantaaditya.sotres.e2e;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
 import com.nantaaditya.sotres.helper.ApiLogbookWriter;
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import org.apache.logging.log4j.LogManager;
@@ -63,12 +65,15 @@ class InboundApiLoggingE2eTest extends SharedInfraE2eTestBase {
         rest.getForEntity("/api/example?name=Log", String.class);
 
     assertThat(response.getStatusCode().value()).isEqualTo(200);
-    assertThat(appender.messages)
-        .as("Logbook request line")
-        .anyMatch(m -> m.contains("#API: request"));
-    assertThat(appender.messages)
-        .as("Logbook response line")
-        .anyMatch(m -> m.contains("#API: response"));
+    // logging is asynchronous and the response is logged after the client already has it
+    await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> {
+      assertThat(appender.messages)
+          .as("Logbook request line")
+          .anyMatch(m -> m.contains("#API: request"));
+      assertThat(appender.messages)
+          .as("Logbook response line")
+          .anyMatch(m -> m.contains("#API: response"));
+    });
   }
 
   private static final class CapturingAppender extends AbstractAppender {
