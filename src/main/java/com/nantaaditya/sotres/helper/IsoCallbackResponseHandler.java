@@ -3,6 +3,7 @@ package com.nantaaditya.sotres.helper;
 import com.nantaaditya.sotres.model.constant.ConfigGroup;
 import com.nantaaditya.sotres.model.constant.IsoCallbackConstant;
 import com.nantaaditya.sotres.model.constant.IsoCategory;
+import com.nantaaditya.sotres.model.constant.RegistryType;
 import com.nantaaditya.sotres.service.internal.SystemPropertiesService;
 import com.solab.iso8583.IsoMessage;
 import io.micrometer.tracing.Span;
@@ -23,16 +24,19 @@ public class IsoCallbackResponseHandler
   private final TracerHelper tracerHelper;
   private final CorrelationRegistry correlationRegistry;
   private final SystemPropertiesService systemPropertiesService;
+  private final RegistryType registryType;
 
   private static final AttributeKey<IsoCategory> CALLBACK_KEY = AttributeKey.valueOf(CALLBACK_ATTRIBUTE);
 
   public IsoCallbackResponseHandler(CorrelationRegistry correlationRegistry,
       SystemPropertiesService systemPropertiesService,
-      TracerHelper tracerHelper) {
+      TracerHelper tracerHelper,
+      RegistryType registryType) {
 
     this.correlationRegistry = correlationRegistry;
     this.tracerHelper = tracerHelper;
     this.systemPropertiesService = systemPropertiesService;
+    this.registryType = registryType;
   }
 
   @Override
@@ -45,16 +49,11 @@ public class IsoCallbackResponseHandler
       tracerHelper.createTraceContext(msg);
 
       // match is response callback — deliver to the waiting future and classify
-      // read per message, not snapshotted: this handler is built on connect, before the config
-      // cache is warm, and a snapshot would also ignore later reloads
-      List<String> registryCallbackSelectors = ConfigGroup.getList(
-          systemPropertiesService, ConfigGroup.REGISTRY_CALLBACK_SELECTOR);
-      IsoCategory isoCategory;
-      if (registryCallbackSelectors != null && registryCallbackSelectors.contains(selector)) {
-        isoCategory = correlationRegistry.complete(msg);
-      } else {
-        isoCategory = IsoCategory.EXTERNAL_REQUEST;
-      }
+      // the selector list is read per message, not snapshotted: this handler is built on connect,
+      // before the config cache is warm, and a snapshot would also ignore later reloads
+      IsoCategory isoCategory = isCallbackReply(selector)
+          ? correlationRegistry.complete(msg)
+          : IsoCategory.EXTERNAL_REQUEST;
 
       // attach the classification to the context so the Participant can read it
       ctx.channel().attr(CALLBACK_KEY).set(isoCategory);
@@ -64,5 +63,15 @@ public class IsoCallbackResponseHandler
       span.end();
       TracerHelper.restoreMdc(callerMdc);
     }
+  }
+
+  // in response mode the callback list is not read: TransactionResponseParticipant completes the
+  // correlation there, and completing it here as well would report the second attempt as an orphan
+  private boolean isCallbackReply(String selector) {
+    if (RegistryType.CALLBACK != registryType) {
+      return false;
+    }
+    List<String> selectors = ConfigGroup.getList(systemPropertiesService, ConfigGroup.REGISTRY_CALLBACK_SELECTOR);
+    return selectors != null && selectors.contains(selector);
   }
 }

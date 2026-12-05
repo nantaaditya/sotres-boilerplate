@@ -76,7 +76,8 @@ public class EnhancedIsoClient
             new IsoCallbackResponseHandler(
                 correlationRegistry,
                 clientConfiguration.systemPropertiesService(),
-                clientConfiguration.tracerHelper()
+                clientConfiguration.tracerHelper(),
+                clientConfiguration.clientProperties().getRegistryType()
             )
         );
       }

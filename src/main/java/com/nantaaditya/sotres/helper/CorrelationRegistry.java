@@ -111,13 +111,10 @@ public class CorrelationRegistry {
   /**
    * Deliver an inbound response to its waiting future and classify the outcome.
    *
-   * <p>Callable more than once for the same message: two call sites in this codebase (
-   * {@code IsoCallbackResponseHandler} and {@code TransactionResponseParticipant}) may both
-   * invoke this for one response if {@code registry.callback_selector} and
-   * {@code registry.response_selector} config ever overlap for a selector. This is safe — a
-   * second call finds the future already removed by the first and simply falls through — but it
-   * logs a misleading {@link IsoCategory#ORPHAN} for whichever call runs second. Keep those two
-   * selector configs disjoint to avoid that log noise.
+   * <p>Safe to call more than once for the same message: a second call finds the future already
+   * removed and reports {@link IsoCategory#ORPHAN}. Each registry type has one caller:
+   * {@code IsoCallbackResponseHandler} in CALLBACK mode, {@code TransactionResponseParticipant} in
+   * RESPONSE mode.
    *
    * @return {@link IsoCategory#SUCCESS} when the response arrived within the real-timeout
    *         window; {@link IsoCategory#LATE_RESPONSE} when that window had lapsed but the

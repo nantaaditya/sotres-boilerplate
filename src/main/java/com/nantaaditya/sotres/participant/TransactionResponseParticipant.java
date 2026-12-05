@@ -127,13 +127,6 @@ public class TransactionResponseParticipant
   // resolves the waiting CorrelationRegistry future for this response and classifies the
   // outcome. A completion failure must never abort onMessage — there is no ISO reply to send
   // here regardless (this class only completes futures) — so it is logged and swallowed.
-  //
-  // NOTE: IsoCallbackResponseHandler also calls correlationRegistry.complete(...), gated by the
-  // registry.callback_selector config, upstream in the same pipeline. If that selector list ever
-  // overlaps with registry.response_selector for a given message, this call becomes a harmless
-  // second completion (CorrelationRegistry.complete is idempotent-safe — see its javadoc) except
-  // for a misleading ORPHAN log line from whichever call runs second. Keep the two selector
-  // configs disjoint to avoid that log noise.
   private IsoCategory completeCorrelation(IsoMessage isoMessage) {
     try {
       return correlationRegistry.complete(isoMessage);

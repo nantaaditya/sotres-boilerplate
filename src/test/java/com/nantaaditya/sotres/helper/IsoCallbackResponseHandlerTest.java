@@ -3,6 +3,7 @@ package com.nantaaditya.sotres.helper;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
@@ -10,6 +11,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.nantaaditya.sotres.model.constant.IsoCategory;
+import com.nantaaditya.sotres.model.constant.RegistryType;
 import com.nantaaditya.sotres.model.constant.ConfigGroup;
 import com.nantaaditya.sotres.service.internal.SystemPropertiesService;
 import com.solab.iso8583.IsoMessage;
@@ -65,7 +67,7 @@ class IsoCallbackResponseHandlerTest {
 
   @BeforeEach
   void setUp() {
-    when(systemPropertiesService.getProperty(
+    lenient().when(systemPropertiesService.getProperty(
         ConfigGroup.REGISTRY_CALLBACK_SELECTOR,
         ConfigGroup.REGISTRY_CALLBACK_SELECTOR.getPropertyId()))
         .thenReturn(MATCHING_SELECTOR);
@@ -88,7 +90,7 @@ class IsoCallbackResponseHandlerTest {
     when(msg.getField(48)).thenReturn(isoValue("PI02QR"));
 
     handler = new IsoCallbackResponseHandler(correlationRegistry, systemPropertiesService,
-        tracerHelper);
+        tracerHelper, RegistryType.CALLBACK);
   }
 
   @SuppressWarnings("unchecked")
@@ -118,6 +120,25 @@ class IsoCallbackResponseHandlerTest {
     lenient().when(msg.getField(11)).thenReturn(isoValue("123456"));
     lenient().when(msg.getField(37)).thenReturn(isoValue("000000000001"));
     lenient().when(msg.getField(7)).thenReturn(isoValue("0615103045"));
+  }
+
+  @Test
+  @DisplayName("channelRead0 — response mode ignores the callback selector list")
+  @SuppressWarnings("unchecked")
+  void channelRead0_responseMode_leavesTheCorrelationAlone() {
+    setupMatchingMessage();
+    IsoCallbackResponseHandler responseModeHandler = new IsoCallbackResponseHandler(
+        correlationRegistry, systemPropertiesService, tracerHelper, RegistryType.RESPONSE);
+    lenient().when(systemPropertiesService.getProperty(
+        ConfigGroup.REGISTRY_CALLBACK_SELECTOR,
+        ConfigGroup.REGISTRY_CALLBACK_SELECTOR.getPropertyId()))
+        .thenReturn(MATCHING_SELECTOR);
+
+    responseModeHandler.channelRead0(ctx, msg);
+
+    verify(correlationRegistry, never()).complete(any());
+    verify(attr).set(IsoCategory.EXTERNAL_REQUEST);
+    verify(ctx).fireChannelRead(msg);
   }
 
   @Nested
@@ -226,7 +247,7 @@ class IsoCallbackResponseHandlerTest {
           ConfigGroup.REGISTRY_CALLBACK_SELECTOR.getPropertyId()))
           .thenReturn(null);
       IsoCallbackResponseHandler coldHandler = new IsoCallbackResponseHandler(
-          correlationRegistry, systemPropertiesService, tracerHelper);
+          correlationRegistry, systemPropertiesService, tracerHelper, RegistryType.CALLBACK);
 
       when(systemPropertiesService.getProperty(
           ConfigGroup.REGISTRY_CALLBACK_SELECTOR,
