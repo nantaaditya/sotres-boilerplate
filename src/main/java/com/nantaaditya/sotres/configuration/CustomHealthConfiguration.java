@@ -19,7 +19,6 @@ public class CustomHealthConfiguration implements HealthIndicator {
     Health.Builder status = enhancedIsoClient.isConnected() ? Health.up() : Health.down();
 
     return status
-        .withDetail("healthy", healthCheckHelper.isHealthy())
         .withDetail("signOn", healthCheckHelper.isSignedOn())
         .withDetail("connected", enhancedIsoClient.isConnected())
         .build();

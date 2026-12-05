@@ -65,7 +65,7 @@ class CaffeineCacheHelperTest {
     @Test
     @DisplayName("resolves the named entry's TTL and builds a usable cache")
     void createCache_byName_resolvesConfiguredTtl() {
-      CaffeineCacheHelper helper = helper(new CacheConfiguration(300L,null));
+      CaffeineCacheHelper helper = helper(new CacheConfiguration(300_000L,null));
 
       Cache<String, String> cache = helper.createCache("context");
       cache.put("key", "value");
@@ -76,7 +76,7 @@ class CaffeineCacheHelperTest {
     @Test
     @DisplayName("applies maximumSize when configured")
     void createCache_byName_appliesMaximumSizeWhenConfigured() {
-      CaffeineCacheHelper helper = helper(new CacheConfiguration(300L,10L));
+      CaffeineCacheHelper helper = helper(new CacheConfiguration(300_000L,10L));
 
       Cache<String, String> cache = helper.createCache("context");
 
@@ -87,7 +87,7 @@ class CaffeineCacheHelperTest {
     @Test
     @DisplayName("leaves the cache uncapped when maximumSize is not configured")
     void createCache_byName_noMaximumSize_leavesCacheUncapped() {
-      CaffeineCacheHelper helper = helper(new CacheConfiguration(300L,null));
+      CaffeineCacheHelper helper = helper(new CacheConfiguration(300_000L,null));
 
       Cache<String, String> cache = helper.createCache("context");
 
@@ -97,7 +97,7 @@ class CaffeineCacheHelperTest {
     @Test
     @DisplayName("still applies the caller's own operator alongside the configured maximumSize")
     void createCache_byName_appliesCallerOperatorAndConfiguredMaximumSize() {
-      CaffeineCacheHelper helper = helper(new CacheConfiguration(300L,10L));
+      CaffeineCacheHelper helper = helper(new CacheConfiguration(300_000L,10L));
       AtomicBoolean removalListenerInvoked = new AtomicBoolean(false);
 
       Cache<String, String> cache = helper.createCache("context",
@@ -112,7 +112,7 @@ class CaffeineCacheHelperTest {
     @Test
     @DisplayName("throws when no configuration is registered under the requested name")
     void createCache_unknownName_throws() {
-      CaffeineCacheHelper helper = helper(new CacheConfiguration(300L,null));
+      CaffeineCacheHelper helper = helper(new CacheConfiguration(300_000L,null));
 
       assertThatThrownBy(() -> helper.createCache("does-not-exist"))
           .isInstanceOf(IllegalStateException.class)

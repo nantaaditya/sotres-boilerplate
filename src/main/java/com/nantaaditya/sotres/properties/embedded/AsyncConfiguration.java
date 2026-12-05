@@ -17,7 +17,7 @@ public record AsyncConfiguration(
     int corePoolSize,
     int maxPoolSize,
     int queueCapacity,
-    int keepAliveSeconds,
+    int keepAliveMillis,
     String threadNamePrefix,
     boolean virtualThreadEnabled,
     @DefaultValue("CALLER_RUNS") RejectionPolicy rejectionPolicy

@@ -6,8 +6,6 @@ import org.springframework.stereotype.Component;
 @Component
 public class HealthCheckHelper {
 
-  private final AtomicBoolean isHealthy = new AtomicBoolean(false);
-
   private final AtomicBoolean isSignedOn = new AtomicBoolean(false);
 
   public boolean isSignedOn() {
@@ -16,13 +14,5 @@ public class HealthCheckHelper {
 
   public void setIsSignedOn(boolean isSignedOn) {
     this.isSignedOn.set(isSignedOn);
-  }
-
-  public boolean isHealthy() {
-    return isHealthy.get();
-  }
-
-  public void setIsHealthy(boolean isHealthy) {
-    this.isHealthy.set(isHealthy);
   }
 }

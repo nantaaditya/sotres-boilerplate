@@ -1,18 +1,22 @@
 package com.nantaaditya.sotres.service;
 
-import com.nantaaditya.sotres.helper.DateTimeHelper;
+import com.nantaaditya.sotres.helper.EchoTracker;
 import com.nantaaditya.sotres.helper.EnhancedIsoClient;
 import com.nantaaditya.sotres.helper.HealthCheckHelper;
+import com.nantaaditya.sotres.helper.IsoFieldHelper;
 import com.nantaaditya.sotres.helper.IsoMessageLoggerHelper;
 import com.nantaaditya.sotres.helper.MessageFactoryHelper;
-import com.nantaaditya.sotres.helper.StringHelper;
+import com.nantaaditya.sotres.helper.NetworkMessageHelper;
+import com.nantaaditya.sotres.helper.SignOnManager;
+import com.nantaaditya.sotres.model.constant.IsoResponseCode;
 import com.nantaaditya.sotres.model.constant.NetworkInformationCode;
 import com.nantaaditya.sotres.model.logger.AppLogMessage;
 import com.nantaaditya.sotres.properties.IsoMessageProperties;
 import com.solab.iso8583.IsoMessage;
-import com.solab.iso8583.IsoType;
-import java.time.ZonedDateTime;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import lombok.extern.log4j.Log4j2;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
@@ -26,6 +30,8 @@ public class NetworkService {
 
   private final EnhancedIsoClient enhancedIsoClient;
   private final HealthCheckHelper healthCheckHelper;
+  private final SignOnManager signOnManager;
+  private final EchoTracker echoTracker;
   private final MessageFactoryHelper messageFactoryHelper;
   private final IsoMessageLoggerHelper isoMessageLoggerHelper;
   private final IsoMessageProperties isoMessageProperties;
@@ -33,10 +39,13 @@ public class NetworkService {
 
   public NetworkService(EnhancedIsoClient enhancedIsoClient, MessageFactoryHelper messageFactoryHelper,
       HealthCheckHelper healthCheckHelper, IsoMessageProperties isoMessageProperties,
-      IsoMessageLoggerHelper isoMessageLoggerHelper) {
+      IsoMessageLoggerHelper isoMessageLoggerHelper, SignOnManager signOnManager,
+      EchoTracker echoTracker) {
 
     this.enhancedIsoClient = enhancedIsoClient;
     this.healthCheckHelper = healthCheckHelper;
+    this.signOnManager = signOnManager;
+    this.echoTracker = echoTracker;
     this.isoMessageProperties = isoMessageProperties;
     this.messageFactoryHelper = messageFactoryHelper;
     this.isoMessageLoggerHelper = isoMessageLoggerHelper;
@@ -60,34 +69,69 @@ public class NetworkService {
 
   @Async
   public void sendSignOn() {
-    sendMessage(NetworkInformationCode.LOGON, "log on");
+    signOnManager.requestSignOn();
   }
 
   @Async
   public void sendSignOff() {
+    // first: the sign off holds even if the host never answers, or cannot be reached
+    signOnManager.signOff();
     sendMessage(NetworkInformationCode.LOGOFF, "log off");
   }
 
+  /**
+   * Sends an echo and waits for its reply.
+   *
+   * <p>Must run on a worker thread — never the Netty event loop, which delivers the reply.
+   *
+   * @return true only if the host approved it
+   */
   public boolean sendEcho() {
-    try {
-      if (enhancedIsoClient.isConnected() && healthCheckHelper.isSignedOn()) {
-        IsoMessage request = constructMessage(NetworkInformationCode.ECHO, "Echo");
-        isoMessageLoggerHelper.logIsoMessage(request, IsoMessageLoggerHelper.OUTGOING_ISO);
-        enhancedIsoClient.send(request, isoMessageProperties.network().timeOut(), TimeUnit.MILLISECONDS);
-        return true;
-      }
-      return false;
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
-      log.error(AppLogMessage.message("#Network - send echo failed. with message : {} , and root cause : {}", e.getMessage()).error(e));
+    if (!enhancedIsoClient.isConnected() || !healthCheckHelper.isSignedOn()) {
       return false;
     }
+    long session = signOnManager.session();
+    IsoMessage request = constructMessage(NetworkInformationCode.ECHO);
+    String stan = IsoFieldHelper.getField(request, 11);
+    CompletableFuture<String> reply = echoTracker.expect(stan);
+    try {
+      boolean isApproved = awaitApproval(request, reply);
+      signOnManager.onEchoResult(session, isApproved);
+      return isApproved;
+    } catch (InterruptedException e) {
+      // shutting down, says nothing about the host
+      Thread.currentThread().interrupt();
+      log.error(AppLogMessage.message("#Network - send echo failed. with message : {}", e.getMessage()).error(e));
+      return false;
+    } finally {
+      echoTracker.forget(stan);
+    }
+  }
+
+  private boolean awaitApproval(IsoMessage request, CompletableFuture<String> reply)
+      throws InterruptedException {
+    long timeOut = isoMessageProperties.network().timeOut();
+    try {
+      isoMessageLoggerHelper.logIsoMessage(request, IsoMessageLoggerHelper.OUTGOING_ISO);
+      enhancedIsoClient.send(request, timeOut, TimeUnit.MILLISECONDS);
+      String responseCode = reply.get(timeOut, TimeUnit.MILLISECONDS);
+      if (IsoResponseCode.APPROVED.getCode().equals(responseCode)) {
+        return true;
+      }
+      log.warn(AppLogMessage.message("#Network - echo declined with response code {}",
+          String.valueOf(responseCode)));
+    } catch (TimeoutException e) {
+      log.warn(AppLogMessage.message("#Network - no echo response within {} ms", timeOut).error(e));
+    } catch (ExecutionException | RuntimeException e) {
+      log.error(AppLogMessage.message("#Network - echo could not be sent").error(e));
+    }
+    return false;
   }
 
   private void sendMessage(NetworkInformationCode nic, String message) {
     try {
       if (enhancedIsoClient.isConnected()) {
-        IsoMessage request = constructMessage(nic, message);
+        IsoMessage request = constructMessage(nic);
         isoMessageLoggerHelper.logIsoMessage(request, IsoMessageLoggerHelper.OUTGOING_ISO);
         enhancedIsoClient.send(request, isoMessageProperties.network().timeOut(), TimeUnit.MILLISECONDS);
       }
@@ -97,42 +141,7 @@ public class NetworkService {
     }
   }
 
-  private IsoMessage constructMessage(NetworkInformationCode nic, String message) {
-    IsoMessage isoMessage = this.messageFactoryHelper.getDefaultMessageFactory().newMessage(0x800);
-
-    isoMessage.setValue(7, DateTimeHelper.getDateInFormat(
-            ZonedDateTime.now(DateTimeHelper.GMT_ZONE), DateTimeHelper.TRANSMISSION_DATE_TIME_FORMAT),
-        IsoType.NUMERIC, 10);
-    isoMessage.setValue(11, StringHelper.generateNumeric(6), IsoType.NUMERIC, 6);
-
-    if (NetworkInformationCode.LOGON.equals(nic)) {
-      constructNetworkManagementData(isoMessage);
-    } else if (NetworkInformationCode.CUTOVER.equals(nic)) {
-      isoMessage.setValue(15, DateTimeHelper.getDateInFormat(ZonedDateTime.now(), "MMdd"),
-          IsoType.NUMERIC, 4);
-    }
-
-    isoMessage.setValue(70, nic.getCode(), IsoType.NUMERIC, 3);
-
-    return isoMessage;
-  }
-
-  private void constructNetworkManagementData(IsoMessage isoMessage) {
-    StringBuilder builder = new StringBuilder();
-    builder.append("60");
-    builder.append("1");
-    builder.append("1");
-    builder.append("0");
-    builder.append("0");
-    builder.append("0");
-    builder.append("1");
-    builder.append("1");
-    builder.append("2");
-    builder.append("N");
-    builder.append("0");
-    builder.append("0");
-    builder.append("360");
-    builder.append("2");
-    isoMessage.setValue(48, builder.toString(), IsoType.LLLVAR, 20);
+  private IsoMessage constructMessage(NetworkInformationCode nic) {
+    return NetworkMessageHelper.create(messageFactoryHelper, nic);
   }
 }

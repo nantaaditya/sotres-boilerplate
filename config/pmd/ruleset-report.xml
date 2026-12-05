@@ -1,0 +1,22 @@
+<?xml version="1.0"?>
+<ruleset name="sotres-report" xmlns="http://pmd.sourceforge.net/ruleset/2.0.0">
+  <description>Gate rules plus cleanup backlog and review signals. Report only.</description>
+  <rule ref="config/pmd/ruleset-gate.xml"/>
+
+  <!-- Tier 2: move into the gate once clean -->
+  <rule ref="category/java/codestyle.xml/FieldNamingConventions"/>
+  <rule ref="category/java/bestpractices.xml/LooseCoupling"/>
+  <rule ref="category/java/bestpractices.xml/AvoidReassigningParameters"/>
+  <rule ref="category/java/errorprone.xml/UseLocaleWithCaseConversions"/>
+  <rule ref="category/java/bestpractices.xml/RelianceOnDefaultCharset"/>
+  <rule ref="category/java/bestpractices.xml/AvoidReassigningLoopVariables"/>
+
+  <!-- Tier 3: review signals, never gated -->
+  <rule ref="category/java/errorprone.xml/AvoidCatchingGenericException"/>
+  <rule ref="category/java/design.xml/ExcessiveParameterList"><properties><property name="minimum" value="7"/></properties></rule>
+  <rule ref="category/java/errorprone.xml/AvoidLiteralsInIfCondition"/>
+  <rule ref="category/java/errorprone.xml/CompareObjectsWithEquals"/>
+  <rule ref="category/java/design.xml/CouplingBetweenObjects"/>
+  <rule ref="category/java/design.xml/CyclomaticComplexity"><properties><property name="methodReportLevel" value="10"/><property name="classReportLevel" value="60"/></properties></rule>
+  <rule ref="category/java/design.xml/NcssCount"><properties><property name="methodReportLevel" value="30"/><property name="classReportLevel" value="400"/></properties></rule>
+</ruleset>

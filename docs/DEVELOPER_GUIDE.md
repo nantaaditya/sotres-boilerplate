@@ -43,6 +43,7 @@ transformed by JSLT, POSTed to a REST backend, and the REST reply is converted b
                                     └► TransactionProcessorParticipant.onMessage
                                          • build RequestContext, compute selector
                                          • start Observation `iso.message` + span
+                                         • not signed on → DE39 91, stop here
                                          • hand off ─────────────┐
                                     ─────────────────────────────┼────────────────────
                                     virtual thread (isoTransactionAsyncTaskExecutor)
@@ -126,11 +127,15 @@ and what changes if you change it.**
 | `log.default-log-handler-enabled` | `true` | `CoreConfiguration` → jReactive `addLoggingHandler` | Netty's built-in message logging handler, in addition to the app's own `#ISO` log lines. |
 | `log.masking-enabled` | `true` | `CoreConfiguration` → `logSensitiveData(!masking)` | Masking inside the **library's** log handler. Masking for the app's own logs is a different mechanism: `mask_fields/iso8583` ([§5](#5-system-properties-configgroup)). |
 | `log.field-description-enabled` | `true` | `describeFieldsInLog` | Adds field names to the library's log output (uses `iso8583fields.properties`). |
-| `connection.host` / `port` | `127.0.0.1` / `13001` | `CoreConfiguration.client()` | The switch to dial. `client()` connects **during bean creation**; if it cannot connect the context fails to start. |
+| `connection.host` / `port` | `127.0.0.1` / `13001` | `CoreConfiguration.client()` | The switch to dial. `client()` makes the first attempt **during bean creation**, but the app starts even if it fails: `/actuator/health` reports `DOWN` (503) and the connection is retried every `network.reconnect-interval`. `ConnectionMonitor` logs every attempt (`#Channel - connection attempt N to … failed`). A wrong host or port therefore does not stop startup, so watch health. |
 | `connection.worker-thread-count` | `100` | `ClientConfiguration.workerThreadsCount` | Netty worker threads. These only read/decode and hand off — do not size by business concurrency (that is the async executor + bulkhead). |
 | `connection.forwarding-institution-id` | `625` | **nothing** | Bound into the record but not referenced anywhere in `src/main` today. Changing it has no effect until you use it (e.g. when building outbound DE33). |
-| `network.reconnect-interval` | `60000` ms | `ClientConfiguration.reconnectInterval` | How often Netty retries a dropped connection. **Each reconnect rebuilds the pipeline and a new `IsoCallbackResponseHandler`**. |
-| `network.time-out` | `15000` ms | `idleTimeout`; `NetworkService` echo/sign-on timeout | Connection idle timeout *and* the wait for network-message replies. |
+| `network.reconnect-interval` | `60000` ms | `ClientConfiguration.reconnectInterval` | How often Netty retries a failed first attempt or a dropped connection. **Each reconnect rebuilds the pipeline and a new `IsoCallbackResponseHandler`**. |
+| `network.auto-sign-on-enabled` | `true` | `SignOnManager` | Sends an 0800 sign-on after every established connection, including reconnects. With it disabled, every transaction is rejected until someone signs on. |
+| `network.sign-on-retry-interval` | `15000` ms | `SignOnManager` | Resends the sign-on until it is approved. A reply counts only if its DE11 matches one of the last 20 unanswered attempts; after an approval the replies to the other attempts are ignored. A sign-off from the API or the host stops this, keeps the TCP connection, and holds across reconnects until a sign-on from either side. It is kept in memory only, per instance. While not signed on, inbound transaction requests get DE39 `91` and `EnhancedIsoClient.send`/`sendWithCallback` throw; responses and `08xx` messages still pass. |
+| `network.echo-max-failure` | `3` | `SignOnManager` | Every echo waits `network.time-out` for its reply. After this many unanswered or declined echoes in a row the application counts itself as not signed on and repeats the sign-on until approved, also when auto sign-on is disabled. Needs `scheduled-echo-enabled` (or the echo API) to detect anything. |
+| `network.time-out` | `15000` ms | `NetworkService` echo/sign-on timeout | The wait for network-message replies. |
+| `network.idle-timeout` | `60000` ms | `ConnectionMonitor` | After this long without traffic an extra echo (`0800`, DE70 `301`) is sent. Its reply is not tracked. Matters mainly when scheduled echo is off. |
 | `network.scheduled-echo-enabled` / `echo-interval` | `true` / `30000` | `NetworkService.onStart` | Keep-alive 0800/echo (DE70). Echo only fires when connected **and** signed on (`HealthCheckHelper.isSignedOn`). |
 
 ### 3.3 `participant.configuration.pool.transaction` → `ParticipantPoolConfiguration`
@@ -158,7 +163,7 @@ Rule of thumb: downstream `client-connect-time-out + client-read-time-out` (and 
 | `client-write-time-out`, `time-unit` | — | **nothing** | Bound, not used by `BaseClient`. |
 
 **Adding a second downstream client:** add `client.configurations.<name>`, an `apps.retry.configurations.<name>` block if
-you want retry, and create a class extending `BaseClient` that calls `createRestSender("<name>", …)` — copy
+you want retry, and create a class extending `BaseClient` that calls `createRestSender("<name>", …)` (`final`, not overridable) — copy
 `TransactionClient`. The `<name>` must match across the three places.
 
 ### 3.5 `apps.async`, `apps.bulkhead`, `apps.cache`
@@ -1029,6 +1034,8 @@ Ordered roughly by how likely they are to cost you a day.
 
 - Build/verify: `JAVA_HOME=~/.sdkman/candidates/java/25-tem mvn -o verify` (~2–3 min). E2E tests use Testcontainers Postgres → **Docker must be running**.
 - JaCoCo gate: INSTRUCTION / BRANCH / LINE ≥ 85% in `verify`. A new handler/strategy/processor without tests will likely trip it.
+- PMD gate: `verify` fails on any violation of `config/pmd/ruleset-gate.xml`. The wider report, which never fails the
+  build: `mvn compile pmd:pmd -Dpmd.ruleset=config/pmd/ruleset-report.xml`.
 - Fast loop: `mvn -o -q test-compile`.
 - E2E harness: `src/test/.../e2e/support/` (`FakeIsoHost` simulates the switch, WireMock simulates the backend, `E2eTestConfig` registers a pass-through handler, `init.sql` /
   `callback-mode-init.sql` seed `system_properties`). Copy `IsoToRestE2eTest` for a happy-path test and `RestSenderRetryDeadLetterE2eTest` for dead letters.

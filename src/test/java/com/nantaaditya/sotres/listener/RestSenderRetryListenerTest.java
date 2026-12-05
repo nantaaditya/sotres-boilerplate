@@ -1,5 +1,7 @@
 package com.nantaaditya.sotres.listener;
 
+import static org.mockito.Mockito.when;
+import static org.awaitility.Awaitility.await;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
@@ -9,6 +11,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 import tools.jackson.databind.ObjectMapper;
+import com.nantaaditya.sotres.support.LogCapture;
 import com.google.gson.Gson;
 import com.nantaaditya.sotres.entity.DeadLetterProcess;
 import com.nantaaditya.sotres.model.constant.RetryConstant;
@@ -124,6 +127,20 @@ class RestSenderRetryListenerTest {
     doThrow(new RuntimeException("db down")).when(deadLetterProcessRepository).save(any());
 
     assertThatCode(() -> listener.close(exhaustedContext(last), null, last)).doesNotThrowAnyException();
+  }
+
+  @Test
+  @DisplayName("a dead letter that cannot be saved is logged with the request id")
+  void close_repositoryThrows_logsRequestId() {
+    ResourceAccessException last = new ResourceAccessException("downstream down");
+    when(deadLetterProcessRepository.save(any())).thenThrow(new IllegalStateException("db down"));
+
+    try (LogCapture logs = LogCapture.start()) {
+      listener.close(exhaustedContext(last), null, last);
+
+      await().untilAsserted(() -> assertThat(logs.messages())
+          .anyMatch(m -> m.contains("failed to persist dead letter") && m.contains("RRN-1")));
+    }
   }
 
   @Test

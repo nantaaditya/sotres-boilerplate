@@ -1,23 +1,36 @@
 package com.nantaaditya.sotres.participant;
 
+import java.util.concurrent.CompletableFuture;
+import com.nantaaditya.sotres.helper.EchoTracker;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.nantaaditya.sotres.helper.MessageFactoryHelper;
+import com.nantaaditya.sotres.helper.SignOnManager;
 import com.nantaaditya.sotres.helper.HealthCheckHelper;
 import com.nantaaditya.sotres.helper.IsoMessageLoggerHelper;
 import com.nantaaditya.sotres.helper.IsoResponseSender;
+import com.nantaaditya.sotres.support.LogCapture;
 import com.solab.iso8583.IsoMessage;
 import com.solab.iso8583.IsoType;
 import com.solab.iso8583.IsoValue;
 import io.netty.channel.ChannelHandlerContext;
+import java.time.Duration;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -35,12 +48,15 @@ class NetworkProcessorParticipantTest {
   private ChannelHandlerContext ctx;
 
   private HealthCheckHelper healthCheckHelper;
+  private final EchoTracker echoTracker = new EchoTracker();
   private NetworkProcessorParticipant participant;
 
   @BeforeEach
   void setUp() {
     healthCheckHelper = new HealthCheckHelper();
-    participant = new NetworkProcessorParticipant(healthCheckHelper, isoMessageLoggerHelper,
+    SignOnManager signOnManager = new SignOnManager(healthCheckHelper,
+        mock(MessageFactoryHelper.class), isoMessageLoggerHelper, null);
+    participant = new NetworkProcessorParticipant(signOnManager, echoTracker, isoMessageLoggerHelper,
         isoResponseSender);
   }
 
@@ -105,58 +121,46 @@ class NetworkProcessorParticipantTest {
   class HandleSignOn {
 
     @Test
-    @DisplayName("0x800 request: sets isSignedOn/isHealthy true and sends APPROVED response")
-    void signOn_request_setsHealthyAndSendsApprovedResponse() {
+    @DisplayName("0x800 request: sets isSignedOn true and sends APPROVED response")
+    void signOn_request_signsOnAndSendsApprovedResponse() {
       when(msg.getType()).thenReturn(0x800);
       when(msg.getField(70)).thenReturn(isoValue("001"));
 
       participant.onMessage(ctx, msg);
 
       assertThat(healthCheckHelper.isSignedOn()).isTrue();
-      assertThat(healthCheckHelper.isHealthy()).isTrue();
       verify(isoResponseSender).sendResponse(ctx, msg, "00");
     }
 
-    @Test
-    @DisplayName("0x810 response with DE39=00: sets isSignedOn and isHealthy to true")
-    void signOn_responseApproved_setsSignedOnAndHealthy() {
+    @ParameterizedTest
+    @ValueSource(strings = {"00", "99"})
+    @DisplayName("0x810 response: hands STAN and response code to the sign on manager")
+    void signOn_response_isHandedOver(String responseCode) {
+      SignOnManager signOnManager = mock(SignOnManager.class);
       when(msg.getType()).thenReturn(0x810);
       when(msg.getField(70)).thenReturn(isoValue("001"));
-      when(msg.hasField(39)).thenReturn(true);
-      when(msg.getField(39)).thenReturn(isoValue("00"));
+      when(msg.getField(11)).thenReturn(isoValue("123456"));
+      when(msg.getField(39)).thenReturn(isoValue(responseCode));
 
-      participant.onMessage(ctx, msg);
+      new NetworkProcessorParticipant(signOnManager, echoTracker, isoMessageLoggerHelper,
+          isoResponseSender).onMessage(ctx, msg);
 
-      assertThat(healthCheckHelper.isSignedOn()).isTrue();
-      assertThat(healthCheckHelper.isHealthy()).isTrue();
+      verify(signOnManager).onReply("123456", responseCode);
     }
+  }
 
-    @Test
-    @DisplayName("0x810 response with DE39 != 00: sets isSignedOn and isHealthy to false")
-    void signOn_responseDeclined_clearsSignedOnAndHealthy() {
-      when(msg.getType()).thenReturn(0x810);
-      when(msg.getField(70)).thenReturn(isoValue("001"));
-      when(msg.hasField(39)).thenReturn(true);
-      when(msg.getField(39)).thenReturn(isoValue("99"));
+  @Test
+  @DisplayName("0x810 echo response: hands the response code to whoever sent the echo")
+  void echoResponse_completesTheWaitingEcho() {
+    CompletableFuture<String> reply = echoTracker.expect("123456");
+    when(msg.getType()).thenReturn(0x810);
+    when(msg.getField(70)).thenReturn(isoValue("301"));
+    when(msg.getField(11)).thenReturn(isoValue("123456"));
+    when(msg.getField(39)).thenReturn(isoValue("00"));
 
-      participant.onMessage(ctx, msg);
+    participant.onMessage(ctx, msg);
 
-      assertThat(healthCheckHelper.isSignedOn()).isFalse();
-      assertThat(healthCheckHelper.isHealthy()).isFalse();
-    }
-
-    @Test
-    @DisplayName("0x810 response with no DE39: treats as not approved, clears isSignedOn and isHealthy")
-    void signOn_responseWithoutResponseCode_clearsSignedOnAndHealthy() {
-      when(msg.getType()).thenReturn(0x810);
-      when(msg.getField(70)).thenReturn(isoValue("001"));
-      when(msg.hasField(39)).thenReturn(false);
-
-      participant.onMessage(ctx, msg);
-
-      assertThat(healthCheckHelper.isSignedOn()).isFalse();
-      assertThat(healthCheckHelper.isHealthy()).isFalse();
-    }
+    assertThat(reply).isCompletedWithValue("00");
   }
 
   @Nested
@@ -178,8 +182,8 @@ class NetworkProcessorParticipantTest {
     }
 
     @Test
-    @DisplayName("0x810 response: clears isSignedOn without sending a response")
-    void signOff_response_clearsSignedOnWithoutResponse() {
+    @DisplayName("0x810 response: only logged, we signed off when we sent the request")
+    void signOff_response_changesNothing() {
       healthCheckHelper.setIsSignedOn(true);
 
       when(msg.getType()).thenReturn(0x810);
@@ -187,7 +191,7 @@ class NetworkProcessorParticipantTest {
 
       participant.onMessage(ctx, msg);
 
-      assertThat(healthCheckHelper.isSignedOn()).isFalse();
+      assertThat(healthCheckHelper.isSignedOn()).isTrue();
       verify(isoResponseSender, never()).sendResponse(any(ChannelHandlerContext.class),
           any(IsoMessage.class), any(String.class));
     }
@@ -250,8 +254,70 @@ class NetworkProcessorParticipantTest {
   }
 
   @Nested
-  @DisplayName("unknown NIC")
-  class UnknownNic {
+  @DisplayName("health state around network management messages")
+  class HealthState {
 
+    @Test
+    @DisplayName("sign off clears isSignedOn before the reply is sent")
+    void signOff_request_clearsSignedOnBeforeReplying() {
+      healthCheckHelper.setIsSignedOn(true);
+      when(msg.getType()).thenReturn(0x800);
+      when(msg.getField(70)).thenReturn(isoValue("002"));
+      AtomicBoolean signedOnWhileReplying = new AtomicBoolean(true);
+      doAnswer(_ -> {
+        signedOnWhileReplying.set(healthCheckHelper.isSignedOn());
+        return null;
+      }).when(isoResponseSender).sendResponse(ctx, msg, "00");
+
+      participant.onMessage(ctx, msg);
+
+      assertThat(signedOnWhileReplying).isFalse();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"301", "201"})
+    @DisplayName("echo and cut over leave health state untouched")
+    void echoAndCutOver_request_keepHealthState(String nic) {
+      healthCheckHelper.setIsSignedOn(true);
+      when(msg.getType()).thenReturn(0x800);
+      when(msg.getField(70)).thenReturn(isoValue(nic));
+
+      participant.onMessage(ctx, msg);
+
+      assertThat(healthCheckHelper.isSignedOn()).isTrue();
+    }
+  }
+
+  @Nested
+  @DisplayName("unexpected MTI")
+  class UnexpectedMti {
+
+    private LogCapture logs;
+
+    @BeforeEach
+    void captureLogs() {
+      logs = LogCapture.start();
+    }
+
+    @AfterEach
+    void releaseLogs() {
+      logs.close();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"001", "002", "301", "201"})
+    @DisplayName("logs a warning and sends no reply")
+    void unexpectedMti_logsWarningWithoutReply(String nic) {
+      when(msg.getType()).thenReturn(0x820);
+      when(msg.getField(70)).thenReturn(isoValue(nic));
+
+      participant.onMessage(ctx, msg);
+
+      // loggers are asynchronous, so the event can arrive after onMessage returns
+      await().atMost(Duration.ofSeconds(2)).untilAsserted(() ->
+          assertThat(logs.warnings()).anyMatch(warning -> warning.contains("unexpected MTI")));
+      verify(isoResponseSender, never()).sendResponse(any(ChannelHandlerContext.class),
+          any(IsoMessage.class), any(String.class));
+    }
   }
 }

@@ -64,6 +64,7 @@ public class AppLogMessage implements Message {
   }
 
   @Override
+  @SuppressWarnings("PMD.MethodReturnsInternalArray") // Message requires the array itself
   public Object[] getParameters() {
     return this.parameters;
   }

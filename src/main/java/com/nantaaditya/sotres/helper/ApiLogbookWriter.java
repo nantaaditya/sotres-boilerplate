@@ -20,6 +20,8 @@ import tools.jackson.databind.ObjectMapper;
 @Log4j2
 public class ApiLogbookWriter implements HttpLogWriter {
 
+  private static final String PROTOCOL = "protocol";
+
   private final ObjectMapper mapper;
 
   public ApiLogbookWriter(ObjectMapper mapper) {
@@ -44,7 +46,7 @@ public class ApiLogbookWriter implements HttpLogWriter {
       Map<String, Object> additionalData = new LinkedHashMap<>();
       additionalData.put("type", "request");
       additionalData.put("correlation", precorrelation.getId());
-      additionalData.put("protocol", content.get("protocol"));
+      additionalData.put(PROTOCOL, content.get(PROTOCOL));
 
       log.info(AppLogMessage.message("#API: request")
           .httpRequest(jsonLogHttpRequest)
@@ -74,7 +76,7 @@ public class ApiLogbookWriter implements HttpLogWriter {
       Map<String, Object> additionalData = new LinkedHashMap<>();
       additionalData.put("type", "response");
       additionalData.put("correlation", correlation.getId());
-      additionalData.put("protocol", content.get("protocol"));
+      additionalData.put(PROTOCOL, content.get(PROTOCOL));
 
       log.info(AppLogMessage.message("#API: response")
           .httpResponse(jsonLogHttpResponse)

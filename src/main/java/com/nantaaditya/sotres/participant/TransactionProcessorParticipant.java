@@ -1,6 +1,7 @@
 package com.nantaaditya.sotres.participant;
 
 import com.github.kpavlov.jreactive8583.IsoMessageListener;
+import com.nantaaditya.sotres.helper.HealthCheckHelper;
 import com.nantaaditya.sotres.helper.IsoFieldHelper;
 import com.nantaaditya.sotres.helper.IsoMessageLoggerHelper;
 import com.nantaaditya.sotres.helper.IsoObservationContext;
@@ -79,6 +80,7 @@ public class TransactionProcessorParticipant
   private final long inFlightAcquireTimeoutMs;
   private final IsoMessageProperties isoMessageProperties;
   private final ClientProperties clientProperties;
+  private final HealthCheckHelper healthCheckHelper;
 
   public TransactionProcessorParticipant(SystemPropertiesService systemPropertiesService,
       List<AbstractTransactionHandler> transactionHandlers,
@@ -88,7 +90,8 @@ public class TransactionProcessorParticipant
       ParticipantConfigurationProperties participantConfigurationProperties,
       IsoMessageProperties isoMessageProperties, ClientProperties clientProperties,
       @Lazy @Qualifier(ISO_TRANSACTION_EXECUTOR) Executor isoTransactionExecutor,
-      @Qualifier(ISO_TRANSACTION_BULKHEAD) Semaphore inFlightBulkhead) {
+      @Qualifier(ISO_TRANSACTION_BULKHEAD) Semaphore inFlightBulkhead,
+      HealthCheckHelper healthCheckHelper) {
 
     this.systemPropertiesService = systemPropertiesService;
     this.transactionHandlers = transactionHandlers;
@@ -101,6 +104,7 @@ public class TransactionProcessorParticipant
     this.clientProperties = clientProperties;
     this.isoTransactionExecutor = isoTransactionExecutor;
     this.inFlightBulkhead = inFlightBulkhead;
+    this.healthCheckHelper = healthCheckHelper;
 
     this.inFlightAcquireTimeoutMs = participantConfigurationProperties.getPool(ManagerConstant.TRANSACTION)
         .flightQueueTimeOut();
@@ -114,7 +118,7 @@ public class TransactionProcessorParticipant
 
   @Override
   public boolean applies(@NotNull IsoMessage isoMessage) {
-    return !MTIs.contains(isoMessage.getType());
+    return !MTIS.contains(isoMessage.getType());
   }
 
   @Override
@@ -125,7 +129,7 @@ public class TransactionProcessorParticipant
     Span span = isoContext.span();
     Map<String, String> mdc = isoContext.mdc();
 
-    try (SpanInScope spanInScope = tracer.withSpan(span)) {
+    try (SpanInScope _ = tracer.withSpan(span)) {
       IsoCategory isoCategory = (IsoCategory) ctx.channel()
           .attr(AttributeKey.valueOf(CALLBACK_ATTRIBUTE))
           .get();
@@ -141,6 +145,11 @@ public class TransactionProcessorParticipant
         observation.stop();
         span.end();
         return true;
+      }
+
+      if (isBlockedWhileSignedOff(isoMessage)) {
+        rejectWhileSignedOff(ctx, isoMessage, requestContext, observation, span);
+        return false;
       }
 
       ObservationHelper.createTransactionContext(observation, requestContext.getRrn(), requestContext.getIsoFeatureConstant());
@@ -163,6 +172,25 @@ public class TransactionProcessorParticipant
     return false;
   }
 
+  // responses still pass: what we sent before signing off may already have been processed
+  private boolean isBlockedWhileSignedOff(IsoMessage isoMessage) {
+    return !healthCheckHelper.isSignedOn() && IsoFieldHelper.isMTIRequest(isoMessage.getType());
+  }
+
+  private void rejectWhileSignedOff(ChannelHandlerContext ctx, IsoMessage isoMessage,
+      RequestContext requestContext, Observation observation, Span span) {
+
+    log.warn(AppLogMessage.message("#Transaction - not signed on, rejecting RRN {}",
+        IsoFieldHelper.getField(isoMessage, 37)));
+    isoMessageLoggerHelper.logIsoMessage(isoMessage, IsoMessageLoggerHelper.INCOMING_ISO);
+    ParticipantContext participantContext = new ParticipantContext();
+    participantContext.onUpdate(ctx, isoMessage, null, requestContext, observation);
+    isoResponseSender.sendResponseWithObservation(
+        participantContext, IsoResponseCode.LINK_DOWN.getCode(), null);
+    observation.stop();
+    span.end();
+  }
+
   private void handleTransaction(ChannelHandlerContext ctx, IsoMessage isoMessage,
       RequestContext requestContext, Observation observation, Span span, Map<String, String> mdc) {
 
@@ -175,8 +203,8 @@ public class TransactionProcessorParticipant
     // scope is already open — replaces the whole context map and discards those keys (see
     // docs/POST_MIGRATION_REMEDIATION_PLAN.md Phase 7D).
     MDC.setContextMap(mdc);
-    try (SpanInScope spanInScope = tracer.withSpan(span);
-        Observation.Scope scope = observation.openScope()) {
+    try (SpanInScope _ = tracer.withSpan(span);
+        Observation.Scope _ = observation.openScope()) {
 
       isoMessageLoggerHelper.logIsoMessage(isoMessage, IsoMessageLoggerHelper.INCOMING_ISO);
 

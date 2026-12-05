@@ -20,6 +20,7 @@ import java.util.HashMap;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Function;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.log4j.Log4j2;
@@ -43,6 +44,8 @@ import tools.jackson.databind.ObjectMapper;
 @RestControllerAdvice
 @RequiredArgsConstructor
 public class ApiExceptionHandler {
+
+  private static final String NOT_VALID = "NotValid";
 
   private final ObjectMapper objectMapper;
   private final ResponseHelper responseHelper;
@@ -70,11 +73,7 @@ public class ApiExceptionHandler {
   @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
   @ExceptionHandler(BadSqlGrammarException.class)
   public Response<Object> sqlException(BadSqlGrammarException ex) {
-    return toBaseErrorResponse(ex, error -> {
-      Map<String, List<String>> errors = Map.of(EXCEPTION_KEY, List.of(ex.getMessage()));
-      Response<Object> response = responseHelper.failed(ApiResponseCode.INTERNAL_ERROR, Collections.emptyMap());
-      return new ErrorResult(errors, response);
-    });
+    return internalError(ex);
   }
 
   @ResponseBody
@@ -101,7 +100,7 @@ public class ApiExceptionHandler {
           .toList();
       Map<String, List<String>> errors = new HashMap<>();
       for (String errorKey : errorKeys) {
-        errors.put(errorKey, List.of("NotValid"));
+        errors.put(errorKey, List.of(NOT_VALID));
       }
       Response<Object> response = responseHelper.failed(ApiResponseCode.INVALID_PARAMS, errors);
       return new ErrorResult(errors, response);
@@ -116,10 +115,10 @@ public class ApiExceptionHandler {
       Map<String, List<String>> errors = new HashMap<>();
       for (FieldError fieldError : ex.getBindingResult().getFieldErrors()) {
         putEntry(errors, fieldError.getField(),
-            fieldError.getDefaultMessage() != null ? fieldError.getDefaultMessage() : "NotValid");
+            fieldError.getDefaultMessage() != null ? fieldError.getDefaultMessage() : NOT_VALID);
       }
       if (errors.isEmpty()) {
-        errors.put("body", List.of("NotValid"));
+        errors.put("body", List.of(NOT_VALID));
       }
       Response<Object> response = responseHelper.failed(ApiResponseCode.INVALID_PARAMS, errors);
       return new ErrorResult(errors, response);
@@ -161,7 +160,7 @@ public class ApiExceptionHandler {
   @ExceptionHandler(InvalidTemplateException.class)
   public Response<Object> invalidTemplateException(InvalidTemplateException ex) {
     return toBaseErrorResponse(ex, error -> {
-      Map<String, List<String>> errors = Map.of("template", List.of("NotValid"));
+      Map<String, List<String>> errors = Map.of("template", List.of(NOT_VALID));
       Response<Object> response = responseHelper.failed(ApiResponseCode.INVALID_PARAMS, errors);
       return new ErrorResult(errors, response);
     });
@@ -171,8 +170,14 @@ public class ApiExceptionHandler {
   @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
   @ExceptionHandler(Throwable.class)
   public Response<Object> throwable(Throwable ex) {
+    return internalError(ex);
+  }
+
+  // the detail goes to the audit trail only, never into the response body
+  private Response<Object> internalError(Throwable ex) {
     return toBaseErrorResponse(ex, error -> {
-      Map<String, List<String>> errors = Map.of(EXCEPTION_KEY, List.of(ex.getMessage()));
+      String detail = Objects.requireNonNullElse(ex.getMessage(), ex.getClass().getName());
+      Map<String, List<String>> errors = Map.of(EXCEPTION_KEY, List.of(detail));
       Response<Object> response = responseHelper.failed(ApiResponseCode.INTERNAL_ERROR, Collections.emptyMap());
       return new ErrorResult(errors, response);
     });

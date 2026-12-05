@@ -14,6 +14,9 @@ participant "Downstream REST API" as REST
 Switch -> Netty: 0200 authorization
 Netty -> TPP: onMessage() [applies()=true, not network MTI]
 TPP -> TPP: start Observation/Span,\nbuild RequestContext
+alt not signed on
+  TPP -> Switch: writeAndFlush 0210 DE39=91 (LINK_DOWN)\nnothing is processed
+end
 TPP -> TPP: isoTransactionExecutor.execute(...)
 note right of TPP: handoff onto a virtual thread —\nnever block the event loop
 activate TPP

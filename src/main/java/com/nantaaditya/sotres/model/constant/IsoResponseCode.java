@@ -36,7 +36,7 @@ public enum IsoResponseCode {
   }
 
   public static IsoResponseCode fromCode(String code) {
-    for (IsoResponseCode isoResponseCode : IsoResponseCode.values()) {
+    for (IsoResponseCode isoResponseCode : values()) {
       if (isoResponseCode.code.equals(code)) {
         return isoResponseCode;
       }

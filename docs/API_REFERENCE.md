@@ -234,8 +234,11 @@ Query parameters:
 **Note:** `NetworkService.sendSignOn` is `@Async` (fire-and-forget on Spring's default task executor —
 no `defaultAsyncTaskExecutor` qualifier, unlike the dead-letter/event-log endpoints below). The
 `200`/`data: true` response confirms only that the request was accepted, not that the ISO8583
-sign-on handshake actually completed; a downstream failure inside `sendMessage` is caught and
-logged, never surfaced back to the caller.
+sign-on handshake actually completed; a failure to build or send it is logged, never surfaced back
+to the caller. While not signed on, the sign-on is repeated every `SIGN_ON_RETRY_INTERVAL` until the
+host approves it. While already signed on it is sent once, and a decline only logs a warning: the
+approved session stays. `/actuator/health` shows the state: status and `connected` follow the TCP
+connection, `signOn` follows the session.
 
 ---
 
@@ -264,18 +267,24 @@ logged, never surfaced back to the caller.
 **Note:** Same fire-and-forget caveat as Sign-On — `sendSignOff` is `@Async`, so `200`/`data: true`
 only confirms the request was accepted.
 
+**Effect:** the application counts as signed off: inbound transaction requests are answered with DE39
+`91` and outbound requests are rejected until a manual sign-on or a sign-on request from the host,
+also across reconnects (not across restarts). The TCP connection stays open, and network management
+messages, including echoes sent on a silent connection (`NETWORK_IDLE_TIMEOUT`), still flow.
+
 ---
 
 ### 7. Network: Send Echo
 
 **Purpose:** Send an ISO8583 echo to verify connectivity. Unlike sign-on/sign-off, this call is
-synchronous — `sendEcho` is not `@Async`, so the response reflects the actual outcome.
+synchronous: it waits up to `NETWORK_TIME_OUT` for the host's reply, and `data` is `true` only when
+the host approves. Failed echoes count towards `ECHO_MAX_FAILURE`.
 
 | HTTP Method | Path                         | Headers                         |
 |-------------|------------------------------|---------------------------------|
 | GET         | `/internal-api/network/echo` | Standard headers (all optional) |
 
-**Response (echo sent)**
+**Response (echo approved)**
 
 ```json
 {
@@ -289,7 +298,7 @@ synchronous — `sendEcho` is not `@Async`, so the response reflects the actual 
 }
 ```
 
-**Response (not connected / not signed on, or interrupted while sending)**
+**Response (not connected / not signed on, declined, unanswered, or not sent)**
 
 ```json
 {
@@ -307,7 +316,7 @@ synchronous — `sendEcho` is not `@Async`, so the response reflects the actual 
 
 | Code  | Description                                                                                                                  |
 |-------|------------------------------------------------------------------------------------------------------------------------------|
-| `000` | success — `data` is `true` if the echo was sent, `false` if the client isn't connected/signed-on or the send was interrupted |
+| `000` | success — `data` is `true` only if the host approved the echo; see the responses above for `false`                           |
 | `999` | internal error                                                                                                               |
 
 **Note:** `sendEcho` never throws — a failed/skipped echo still returns HTTP 200 with `data: false`,

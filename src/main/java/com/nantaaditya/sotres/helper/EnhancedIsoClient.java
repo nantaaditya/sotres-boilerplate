@@ -38,6 +38,7 @@ public class EnhancedIsoClient
   private final ObservationRegistry observationRegistry;
   private final TracerHelper tracerHelper;
   private final Tracer tracer;
+  private final HealthCheckHelper healthCheckHelper;
 
   public EnhancedIsoClient(IsoClientConfigurationRequest clientConfiguration) {
 
@@ -49,6 +50,7 @@ public class EnhancedIsoClient
     this.observationRegistry = clientConfiguration.observationRegistry();
     this.tracerHelper = clientConfiguration.tracerHelper();
     this.tracer = tracerHelper.getTracer();
+    this.healthCheckHelper = clientConfiguration.healthCheckHelper();
     this.setConfigurer(new ConnectorConfigurer<ClientConfiguration, Bootstrap>() {
       @Override
       public void configurePipeline(ChannelPipeline pipeline, ClientConfiguration configuration) {
@@ -60,7 +62,15 @@ public class EnhancedIsoClient
         // real classification. Insert right after the decoder instead, so classification always
         // happens before any participant sees the message. "iso8583Decoder" is the fixed name
         // Iso8583ChannelInitializer registers the decoder under.
-        pipeline.addAfter("iso8583Decoder", IsoCallbackConstant.CALLBACK_NAME,
+        // a pipeline is built for every connection attempt, so this sees retries too
+        pipeline.addLast("connectionMonitor", clientConfiguration.connectionMonitor().createHandler());
+        // The library adds an idle timer only together with its own echo listener, which is off.
+        // Right after the encoder, so it sees everything read and written.
+        ConnectionMonitor monitor = clientConfiguration.connectionMonitor();
+        pipeline.addAfter("iso8583Encoder", "idleTimer", monitor.createIdleTimer());
+        pipeline.addAfter("idleTimer", "idleEcho", monitor.createIdleHandler());
+
+        pipeline.addAfter("iso8583Decoder", CALLBACK_NAME,
             // classify the inbound response (success / late / orphan / external) and deliver
             // it to any waiting CorrelationRegistry future
             new IsoCallbackResponseHandler(
@@ -83,6 +93,7 @@ public class EnhancedIsoClient
    */
   public void sendWithCallback(IsoMessage request) {
     requireWritableChannel();
+    requireSignedOn();
     if (RegistryType.CALLBACK != this.registryType) {
       throw new IllegalStateException("callback mode not enabled (client.registry-type != CALLBACK)");
     }
@@ -113,6 +124,7 @@ public class EnhancedIsoClient
    */
   public IsoMessage send(IsoMessage request, Duration timeout) {
     requireWritableChannel();
+    requireSignedOn();
     if (RegistryType.RESPONSE != this.registryType) {
       throw new IllegalStateException("response mode not enabled (client.registry-type != RESPONSE)");
     }
@@ -124,8 +136,8 @@ public class EnhancedIsoClient
     Observation observation = isoContext.observation();
     Span span = isoContext.span();
 
-    try (SpanInScope spanInScope = tracer.withSpan(span);
-        Observation.Scope scope = observation.openScope()) {
+    try (SpanInScope _ = tracer.withSpan(span);
+        Observation.Scope _ = observation.openScope()) {
 
       String de37 = IsoFieldHelper.getField(request, 37);
       ObservationHelper.createTransactionContext(observation, de37, IsoFieldHelper.getIsoFeature(request));
@@ -169,6 +181,13 @@ public class EnhancedIsoClient
     Channel channel = getChannel();
     if (channel == null || !channel.isWritable()) {
       throw new IllegalStateException("Channel not writable or disconnected");
+    }
+  }
+
+  // transactions only: network messages go through the inherited send methods
+  private void requireSignedOn() {
+    if (!healthCheckHelper.isSignedOn()) {
+      throw new IllegalStateException("not signed on");
     }
   }
 

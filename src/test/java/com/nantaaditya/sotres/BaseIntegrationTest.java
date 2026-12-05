@@ -6,18 +6,20 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.context.annotation.Import;
 import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-@Testcontainers
 @Import(E2eTestConfig.class)
 @AutoConfigureTestRestTemplate
 public class BaseIntegrationTest {
 
-  @Container
+  // One container for the whole JVM, never stopped here (Ryuk removes it): Spring caches contexts
+  // across test classes, and a container stopped after one class leaves them pointing at nothing.
   @ServiceConnection
   protected static final PostgreSQLContainer<?> POSTGRES =
       new PostgreSQLContainer<>("postgres:16-alpine")
           .withInitScript("e2e/init.sql");
+
+  static {
+    POSTGRES.start();
+  }
 }

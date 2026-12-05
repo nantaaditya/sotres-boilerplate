@@ -84,7 +84,8 @@ public class RestSenderRetryListener implements RetryListener {
           .error(throwable)
       );
     } catch (Exception e) {
-      log.error(AppLogMessage.message("#Retry - [{}] failed to persist dead letter", name).error(e));
+      log.error(AppLogMessage.message("#Retry - [{}] failed to persist dead letter requestId={}",
+          name, requestId).error(e));
     }
   }
 

@@ -35,7 +35,7 @@ public enum ConfigGroup {
   }
 
   public static Map<String, String> getMap(SystemPropertiesService systemPropertiesService, ConfigGroup group) {
-    return (Map<String, String>) StringHelper.toCollection(
+    return StringHelper.toCollection(
         systemPropertiesService.getProperty(group, group.getPropertyId()),
         ",",
         ":",

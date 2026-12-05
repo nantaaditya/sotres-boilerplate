@@ -5,8 +5,8 @@ import lombok.Getter;
 @Getter
 public class TransactionException extends RuntimeException {
 
-  private Throwable originalError;
-  private RequestContext requestContext;
+  private final Throwable originalError;
+  private final RequestContext requestContext;
 
   public TransactionException(Throwable originalError, RequestContext requestContext) {
     super("transaction exception");

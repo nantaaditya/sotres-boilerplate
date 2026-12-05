@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -34,6 +35,7 @@ import io.micrometer.observation.tck.TestObservationRegistry;
 import io.micrometer.observation.tck.TestObservationRegistryAssert;
 import io.micrometer.tracing.Span;
 import io.micrometer.tracing.Tracer;
+import io.netty.channel.ChannelDuplexHandler;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelFuture;
 import io.netty.channel.ChannelHandlerContext;
@@ -107,6 +109,22 @@ class EnhancedIsoClientTest {
     }
   }
 
+  private static HealthCheckHelper signedOn() {
+    HealthCheckHelper healthCheckHelper = new HealthCheckHelper();
+    healthCheckHelper.setIsSignedOn(true);
+    return healthCheckHelper;
+  }
+
+  private static ConnectionMonitor connectionMonitor() {
+    ConnectionMonitor monitor = mock(ConnectionMonitor.class);
+    lenient().when(monitor.createHandler()).thenReturn(new ChannelDuplexHandler());
+    lenient().when(monitor.createIdleTimer())
+        .thenReturn(new io.netty.channel.ChannelInboundHandlerAdapter());
+    lenient().when(monitor.createIdleHandler())
+        .thenReturn(new io.netty.channel.ChannelInboundHandlerAdapter());
+    return monitor;
+  }
+
   /** builds a client that reads {@code clientProperties.getRegistryType()} at construction. */
   private TestClient buildClient() {
     return new TestClient(new IsoClientConfigurationRequest(
@@ -120,7 +138,9 @@ class EnhancedIsoClientTest {
         tracerHelper,
         participantConfigurationProperties,
         clientProperties,
-        observationRegistry
+        observationRegistry,
+        connectionMonitor(),
+        signedOn()
     ));
   }
 
@@ -280,6 +300,31 @@ class EnhancedIsoClientTest {
   }
 
   @Nested
+  @DisplayName("not signed on")
+  class NotSignedOn {
+
+    @Test
+    @DisplayName("transactions are rejected before anything is registered or written")
+    void sendAndSendWithCallback_areRejected() {
+      TestClient client = new TestClient(new IsoClientConfigurationRequest(
+          new InetSocketAddress("localhost", 5000),
+          ClientConfiguration.newBuilder().build(),
+          messageFactory, correlationRegistry, isoResponseSender, isoMessageLoggerHelper,
+          systemPropertiesService, tracerHelper, participantConfigurationProperties, clientProperties,
+          observationRegistry, mock(ConnectionMonitor.class), new HealthCheckHelper()));
+      when(channel.isWritable()).thenReturn(true);
+      client.useChannel(channel);
+
+      assertThatThrownBy(() -> client.send(request, Duration.ofSeconds(1)))
+          .isInstanceOf(IllegalStateException.class).hasMessage("not signed on");
+      assertThatThrownBy(() -> client.sendWithCallback(request))
+          .isInstanceOf(IllegalStateException.class).hasMessage("not signed on");
+      verify(correlationRegistry, never()).register(any());
+      verify(channel, never()).writeAndFlush(any());
+    }
+  }
+
+  @Nested
   @DisplayName("RESPONSE-mode response delivery (real CorrelationRegistry)")
   class ResponseDelivery {
 
@@ -290,7 +335,7 @@ class EnhancedIsoClientTest {
           ClientConfiguration.newBuilder().build(),
           messageFactory, registry, isoResponseSender, isoMessageLoggerHelper,
           systemPropertiesService, tracerHelper, participantConfigurationProperties, clientProperties,
-          observationRegistry));
+          observationRegistry, mock(ConnectionMonitor.class), signedOn()));
       when(channel.isWritable()).thenReturn(true);
       lenient().when(channel.writeAndFlush(any())).thenReturn(channelFuture);
       c.useChannel(channel);
@@ -371,7 +416,7 @@ class EnhancedIsoClientTest {
           ClientConfiguration.newBuilder().build(),
           messageFactory, registry, isoResponseSender, isoMessageLoggerHelper,
           systemPropertiesService, tracerHelper, participantConfigurationProperties, clientProperties,
-          observationRegistry));
+          observationRegistry, mock(ConnectionMonitor.class), signedOn()));
       when(channel.isWritable()).thenReturn(true);
       when(channel.writeAndFlush(any())).thenReturn(channelFuture);
       lenient().when(channelFuture.sync()).thenReturn(channelFuture);
@@ -402,7 +447,7 @@ class EnhancedIsoClientTest {
           ClientConfiguration.newBuilder().build(),
           messageFactory, registry, isoResponseSender, isoMessageLoggerHelper,
           systemPropertiesService, tracerHelper, participantConfigurationProperties, clientProperties,
-          testObservationRegistry));
+          testObservationRegistry, mock(ConnectionMonitor.class), signedOn()));
       when(channel.isWritable()).thenReturn(true);
       lenient().when(channel.writeAndFlush(any())).thenReturn(channelFuture);
       c.useChannel(channel);
@@ -497,7 +542,7 @@ class EnhancedIsoClientTest {
           ClientConfiguration.newBuilder().build(),
           messageFactory, correlation, isoResponseSender, isoMessageLoggerHelper,
           systemPropertiesService, tracerHelper, participantConfigurationProperties, clientProperties,
-          sharedRegistry));
+          sharedRegistry, mock(ConnectionMonitor.class), signedOn()));
       when(channel.isWritable()).thenReturn(true);
       when(channel.writeAndFlush(any())).thenReturn(channelFuture);
       when(channelFuture.sync()).thenReturn(channelFuture);
@@ -594,6 +639,7 @@ class EnhancedIsoClientTest {
       // mirrors Iso8583ChannelInitializer.initChannel(): decoder added first, then (eventually)
       // the framework's own messageHandler dispatcher, THEN this configurer runs.
       channel.pipeline().addLast("iso8583Decoder", new io.netty.channel.ChannelInboundHandlerAdapter());
+      channel.pipeline().addLast("iso8583Encoder", new io.netty.channel.ChannelInboundHandlerAdapter());
       channel.pipeline().addLast("messageHandler", new io.netty.channel.ChannelInboundHandlerAdapter());
 
       client.getConfigurer().configurePipeline(channel.pipeline(), ClientConfiguration.newBuilder().build());
@@ -606,6 +652,9 @@ class EnhancedIsoClientTest {
       assertThat(callbackIndex).as("callback handler position").isEqualTo(decoderIndex + 1);
       assertThat(callbackIndex).as("callback handler must run before the message dispatcher")
           .isLessThan(dispatcherIndex);
+      assertThat(names.indexOf("idleTimer")).as("idle timer sees reads and writes before the dispatcher")
+          .isBetween(names.indexOf("iso8583Encoder") + 1, names.indexOf("messageHandler") - 1);
+      assertThat(names.indexOf("idleEcho")).isEqualTo(names.indexOf("idleTimer") + 1);
     }
   }
 }

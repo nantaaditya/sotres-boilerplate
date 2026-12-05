@@ -1,4 +1,4 @@
-@startuml sotres-architecture
+@startuml sotres_architecture
 
 skinparam linetype ortho
 skinparam nodesep 60
@@ -20,7 +20,7 @@ usecase "HTTP Caller" as node_http_caller #E0E7FF
 usecase "ISO8583 Server" as node_iso_server #DCFCE7
 
 package "HTTP API Lane" as group_api {
-  component "Application Filter\n[AppFilter.java]" as node_app_filter #DBEAFE
+  component "Header Filter\n[HeaderFilter.java]" as node_app_filter #DBEAFE
   component "Example Controller" as node_example_controller #DBEAFE
   component "Operational Controllers" as node_ops_controllers #DBEAFE
   component "Network Controllers" as node_network_controllers #DBEAFE
@@ -30,11 +30,13 @@ package "ISO Processing" as group_iso {
   component "Processor Participant" as node_transaction_participant #FEF3C7
   component "Transaction Handler" as node_transaction_handler #FEF3C7
   component "Enhanced ISO Client" as node_enhanced_iso_client #FEF3C7
-  component "Callback Registry" as node_callback_registry #FEF3C7
-  component "Response Registry" as node_response_registry #FEF3C7
+  component "Correlation Registry" as node_correlation_registry #FEF3C7
   component "Response Participant" as node_response_participant #FEF3C7
   component "Network Participant" as node_network_participant #FEF3C7
   component "Network Service" as node_network_service #FEF3C7
+  component "Connection Monitor" as node_connection_monitor #FEF3C7
+  component "Sign On Manager" as node_sign_on_manager #FEF3C7
+  component "Echo Tracker" as node_echo_tracker #FEF3C7
 }
 
 package "External Integration" as group_integration {
@@ -54,14 +56,16 @@ package "Operations and State" as group_ops {
 
 component "Downstream REST" as node_downstream_rest #E0E7FF
 
-url of node_app_filter is [[https://github.com/nantaaditya/sotres-boilerplate/blob/master/src/main/java/com/nantaaditya/sotres/interceptor/AppFilter.java]]
+url of node_app_filter is [[https://github.com/nantaaditya/sotres-boilerplate/blob/master/src/main/java/com/nantaaditya/sotres/interceptor/HeaderFilter.java]]
 url of node_example_controller is [[https://github.com/nantaaditya/sotres-boilerplate/blob/master/src/main/java/com/nantaaditya/sotres/api/ExampleController.java]]
 url of node_ops_controllers is [[https://github.com/nantaaditya/sotres-boilerplate/tree/master/src/main/java/com/nantaaditya/sotres/api/internal]]
 url of node_transaction_participant is [[https://github.com/nantaaditya/sotres-boilerplate/blob/master/src/main/java/com/nantaaditya/sotres/participant/TransactionProcessorParticipant.java]]
 url of node_transaction_handler is [[https://github.com/nantaaditya/sotres-boilerplate/blob/master/src/main/java/com/nantaaditya/sotres/strategy/transaction/AbstractTransactionHandler.java]]
 url of node_enhanced_iso_client is [[https://github.com/nantaaditya/sotres-boilerplate/blob/master/src/main/java/com/nantaaditya/sotres/helper/EnhancedIsoClient.java]]
-url of node_callback_registry is [[https://github.com/nantaaditya/sotres-boilerplate/blob/master/src/main/java/com/nantaaditya/sotres/helper/IsoCallbackRegistry.java]]
-url of node_response_registry is [[https://github.com/nantaaditya/sotres-boilerplate/blob/master/src/main/java/com/nantaaditya/sotres/helper/IsoResponseRegistry.java]]
+url of node_correlation_registry is [[https://github.com/nantaaditya/sotres-boilerplate/blob/master/src/main/java/com/nantaaditya/sotres/helper/CorrelationRegistry.java]]
+url of node_connection_monitor is [[https://github.com/nantaaditya/sotres-boilerplate/blob/master/src/main/java/com/nantaaditya/sotres/helper/ConnectionMonitor.java]]
+url of node_sign_on_manager is [[https://github.com/nantaaditya/sotres-boilerplate/blob/master/src/main/java/com/nantaaditya/sotres/helper/SignOnManager.java]]
+url of node_echo_tracker is [[https://github.com/nantaaditya/sotres-boilerplate/blob/master/src/main/java/com/nantaaditya/sotres/helper/EchoTracker.java]]
 url of node_response_participant is [[https://github.com/nantaaditya/sotres-boilerplate/blob/master/src/main/java/com/nantaaditya/sotres/participant/TransactionResponseParticipant.java]]
 url of node_network_participant is [[https://github.com/nantaaditya/sotres-boilerplate/blob/master/src/main/java/com/nantaaditya/sotres/participant/NetworkProcessorParticipant.java]]
 url of node_network_service is [[https://github.com/nantaaditya/sotres-boilerplate/blob/master/src/main/java/com/nantaaditya/sotres/service/NetworkService.java]]
@@ -97,11 +101,17 @@ node_rest_strategy --> node_transaction_client : REST
 node_transaction_client <--> node_downstream_rest : send
 node_rest_strategy --> node_iso_server : ISO resp
 node_enhanced_iso_client ..> node_iso_server: send
-node_enhanced_iso_client ..> node_callback_registry : register callback
-node_enhanced_iso_client ..> node_response_registry : register response
-node_response_participant --> node_response_registry : deliver
+node_enhanced_iso_client ..> node_correlation_registry : register
+node_response_participant --> node_correlation_registry : deliver
 node_iso_server --> node_network_participant : network msg
 node_network_service --> node_enhanced_iso_client : send
+node_enhanced_iso_client --> node_connection_monitor : connection events,\nidle echo
+node_connection_monitor --> node_sign_on_manager : connected /\ndisconnected
+node_network_service --> node_sign_on_manager : sign on/off,\necho result
+node_network_participant --> node_sign_on_manager : sign on/off
+node_network_participant --> node_echo_tracker : echo reply
+node_network_service --> node_echo_tracker : await reply
+node_transaction_participant ..> node_sign_on_manager : blocked while\nsigned off
 
 note bottom of node_transaction_client
   JSLT request & response mapping

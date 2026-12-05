@@ -63,7 +63,7 @@ class JsltTransformationHelperTest {
   @BeforeEach
   void setUp() {
     // TTL long enough that write-expiry never fires mid-test (mirrors ContextHelperTest).
-    CacheProperties cacheProperties = new CacheProperties(Map.of("jslt", new CacheConfiguration(300L, null)));
+    CacheProperties cacheProperties = new CacheProperties(Map.of("jslt", new CacheConfiguration(300_000L, null)));
     helper = new JsltTransformationHelper(systemPropertiesRepository, objectMapper,
         new CaffeineCacheHelper(cacheProperties));
   }

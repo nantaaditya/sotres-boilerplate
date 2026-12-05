@@ -7,6 +7,7 @@ import com.github.kpavlov.jreactive8583.server.ServerConfiguration;
 import com.nantaaditya.sotres.helper.MessageFactoryHelper;
 import com.nantaaditya.sotres.model.constant.PackagerConstant;
 import com.solab.iso8583.IsoMessage;
+import com.solab.iso8583.IsoType;
 import io.netty.bootstrap.ServerBootstrap;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandlerContext;
@@ -33,6 +34,9 @@ public final class FakeIsoHost {
 
   private final int port;
   private final Iso8583Server<IsoMessage> server;
+  private final MessageFactory<IsoMessage> messageFactory;
+  private volatile String echoResponseCode = "00";
+  private volatile boolean isAnswering = true;
   private final AtomicReference<Channel> clientChannel = new AtomicReference<>();
   private final BlockingQueue<IsoMessage> received = new LinkedBlockingQueue<>();
 
@@ -42,10 +46,11 @@ public final class FakeIsoHost {
         new MessageFactoryHelper(PackagerConstant.DEFAULT).createMessageFactory(PackagerConstant.DEFAULT);
 
     ServerConfiguration config = ServerConfiguration.newBuilder()
-        .addEchoMessageListener(true)   // auto-reply 0810 to the client's scheduled echo
+        .addEchoMessageListener(false)  // its 0810 carries no DE39, see approve()
         .addLoggingHandler(true)
         .build();
 
+    this.messageFactory = messageFactory;
     this.server = new Iso8583Server<>(port, config, messageFactory);
     this.server.setConfigurer(new ConnectorConfigurer<ServerConfiguration, ServerBootstrap>() {
       @Override
@@ -66,6 +71,16 @@ public final class FakeIsoHost {
 
   public void stop() {
     server.shutdown();
+  }
+
+  /** While false, network requests stay unanswered so that a test can reply itself. */
+  public void answerNetworkRequests(boolean answer) {
+    isAnswering = answer;
+  }
+
+  /** Response code given to the application's echoes from now on. */
+  public void answerEchoesWith(String responseCode) {
+    echoResponseCode = responseCode;
   }
 
   /** True once the application has established its TCP connection. */
@@ -135,6 +150,14 @@ public final class FakeIsoHost {
     }
   }
 
+  // like a real host: network requests (sign on, echo) are approved
+  private void approve(ChannelHandlerContext ctx, IsoMessage request) {
+    IsoMessage response = messageFactory.createResponse(request);
+    boolean isEcho = request.getField(70) != null && "301".equals(request.getField(70).toString());
+    response.setValue(39, isEcho ? echoResponseCode : "00", IsoType.ALPHA, 2);
+    ctx.writeAndFlush(response);
+  }
+
   private final class CaptureHandler extends ChannelInboundHandlerAdapter {
     @Override
     public void channelActive(ChannelHandlerContext ctx) throws Exception {
@@ -152,6 +175,9 @@ public final class FakeIsoHost {
     public void channelRead(ChannelHandlerContext ctx, Object msg) throws Exception {
       if (msg instanceof IsoMessage isoMessage) {
         received.offer(isoMessage);
+        if (isoMessage.getType() == 0x800 && isAnswering) {
+          approve(ctx, isoMessage);
+        }
       }
       super.channelRead(ctx, msg);
     }

@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
+import com.nantaaditya.sotres.helper.HealthCheckHelper;
 import com.nantaaditya.sotres.BaseIntegrationTest;
 import com.nantaaditya.sotres.e2e.support.FakeIsoHost;
 import com.nantaaditya.sotres.e2e.support.IsoMessages;
@@ -57,6 +58,8 @@ class CallbackModeE2eTest extends BaseIntegrationTest {
   @Autowired
   SystemPropertiesService systemPropertiesService;
   @Autowired
+  HealthCheckHelper healthCheckHelper;
+  @Autowired
   EnhancedIsoClient enhancedIsoClient;
 
   @BeforeAll
@@ -85,6 +88,7 @@ class CallbackModeE2eTest extends BaseIntegrationTest {
   @BeforeEach
   void ready() {
     await().atMost(Duration.ofSeconds(20)).until(ISO_HOST::isClientConnected);
+    await().atMost(Duration.ofSeconds(10)).until(healthCheckHelper::isSignedOn);
     for (ConfigGroup group : ConfigGroup.values()) {
       systemPropertiesService.reload(group);
     }
@@ -97,6 +101,7 @@ class CallbackModeE2eTest extends BaseIntegrationTest {
     ISO_HOST.disconnectClient();
     await().atMost(Duration.ofSeconds(10)).until(() -> !ISO_HOST.isClientConnected());
     await().atMost(Duration.ofSeconds(20)).until(ISO_HOST::isClientConnected);
+    await().atMost(Duration.ofSeconds(10)).until(healthCheckHelper::isSignedOn);
 
     DOWNSTREAM.resetAll();
     ISO_HOST.drain();

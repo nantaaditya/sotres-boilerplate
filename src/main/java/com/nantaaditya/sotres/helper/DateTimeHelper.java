@@ -46,8 +46,8 @@ public class DateTimeHelper {
 
     LocalTime localTime = LocalTime.from(accessor);
     int currentYear = LocalDate.now().getYear();
-    int month = accessor.get(java.time.temporal.ChronoField.MONTH_OF_YEAR);
-    int day = accessor.get(java.time.temporal.ChronoField.DAY_OF_MONTH);
+    int month = accessor.get(ChronoField.MONTH_OF_YEAR);
+    int day = accessor.get(ChronoField.DAY_OF_MONTH);
 
     LocalDate localDate = LocalDate.of(currentYear, month, day);
 
@@ -64,8 +64,8 @@ public class DateTimeHelper {
     TemporalAccessor accessor = LOCAL_DATE_FORMATTER.parse(timeString);
 
     int currentYear = LocalDate.now().getYear();
-    int month = accessor.get(java.time.temporal.ChronoField.MONTH_OF_YEAR);
-    int day = accessor.get(java.time.temporal.ChronoField.DAY_OF_MONTH);
+    int month = accessor.get(ChronoField.MONTH_OF_YEAR);
+    int day = accessor.get(ChronoField.DAY_OF_MONTH);
 
     return LocalDate.of(currentYear, month, day);
   }

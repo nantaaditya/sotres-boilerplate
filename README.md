@@ -126,6 +126,10 @@ Covered end-to-end by `CallbackModeE2eTest` (asserts no second ISO message is wr
 
 ![](.diagram/sotres_outbound_response.png)
 
+#### 4. Network management (connect, sign on, echo, sign off)
+
+![](.diagram/sotres_network.png)
+
 ---
 
 ## Project Structure
@@ -178,6 +182,13 @@ src/main/java/com/nantaaditya/sotres/
 Receives inbound ISO 8583 messages (e.g. `0200` authorization) from the upstream switch, maps request/response fields via JSLT, calls the downstream REST payment API, and replies with the corresponding ISO 8583 response (`0210`). No HTTP endpoint — driven entirely by the Netty ISO 8583 listener.
 
 ### Network control
+
+Sign-on is sent after every (re)connect and repeated until the host approves it. While not signed on,
+inbound transaction requests are answered with DE39 `91` and outbound requests are rejected. After a
+sign-off (from this API or the host) the TCP connection stays open, and only a manual sign-on or a
+sign-on request from the host lifts it. A restart does not remember it. A sign-on requested while
+already signed on is sent once, and a decline leaves the approved session in place. The gateway
+supports one instance per ISO server.
 
 **`GET /internal-api/network/sign-on`**
 Initiates the ISO 8583 sign-on handshake with the upstream host.
@@ -433,7 +444,7 @@ All values are injectable via environment variables. Defaults are shown; the ful
 | `DB_USER` | `postgres` | Database username |
 | `DB_PASS` | `changeme` | Database password |
 | `DB_POOL_MAX_SIZE` | `10` | HikariCP maximum pool size |
-| `DB_POOL_MIN_IDLE` | `5` | HikariCP minimum idle connections |
+| `DB_POOL_MIN_IDLE` | `10` | HikariCP minimum idle connections |
 
 ### ISO 8583
 
@@ -444,8 +455,16 @@ All values are injectable via environment variables. Defaults are shown; the ful
 | `ISO8583_WORKER_THREAD_COUNT` | `100` | jReactive-8583 (Netty) worker thread count |
 | `ISO8583_MASKING_ENABLED` | `true` | Mask sensitive ISO fields (e.g. PAN) in logs |
 | `FORWARDING_INSTITUTION_ID` | `625` | Acquiring institution ID (DE32) |
+| `RECONNECT_INTERVAL` | `60000` | Delay before reconnecting (ms) |
+| `NETWORK_TIME_OUT` | `15000` | Wait for a sign-on or echo reply (ms) |
+| `NETWORK_IDLE_TIMEOUT` | `60000` | Silence on the connection before an extra echo is sent (ms) |
 | `SCHEDULED_ECHO_ENABLED` | `true` | Send periodic echo/heartbeat to upstream |
-| `ECHO_INTERVAL_SECOND` | `30000` | Heartbeat interval (ms) |
+| `ECHO_INTERVAL` | `30000` | Heartbeat interval (ms) |
+| `ECHO_MAX_FAILURE` | `3` | Failed echoes in a row before signing on again |
+| `AUTO_SIGN_ON_ENABLED` | `true` | Send sign-on after every (re)connect |
+| `SIGN_ON_RETRY_INTERVAL` | `15000` | Resend sign-on until approved (ms) |
+
+All time settings are in milliseconds.
 
 ### Downstream REST client
 
@@ -526,7 +545,7 @@ mvn spring-boot:run
 **Run tests**
 ```bash
 mvn test                 # unit + component tests
-mvn verify                # full suite incl. Testcontainers e2e; enforces 85% JaCoCo coverage
+mvn verify                # full suite incl. Testcontainers e2e; enforces 85% JaCoCo coverage and the PMD gate
 ```
 
 ---
