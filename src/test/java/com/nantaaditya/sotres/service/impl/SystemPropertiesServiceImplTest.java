@@ -295,5 +295,59 @@ class SystemPropertiesServiceImplTest {
       assertThat(service.getProperty(ConfigGroup.CURRENCY_FRACTIONS, "fractions")).isEqualTo(
           "840:2");
     }
+
+    @Test
+    @DisplayName("drops an entry whose row was deleted")
+    void dropsDeletedEntry_onReload() {
+      when(systemPropertiesRepository.findByGroupId("currency"))
+          .thenReturn(List.of(
+              prop("currency", "fractions", "360:2"), prop("currency", "legacy", "840:2")))
+          .thenReturn(List.of(prop("currency", "fractions", "360:2")));
+      service.reload(ConfigGroup.CURRENCY_FRACTIONS);
+
+      service.reload(ConfigGroup.CURRENCY_FRACTIONS);
+
+      assertThat(service.getProperty(ConfigGroup.CURRENCY_FRACTIONS))
+          .containsOnlyKeys("fractions");
+    }
+
+    @Test
+    @DisplayName("empties the group when all of its rows were deleted")
+    void emptiesGroup_whenAllRowsDeleted() {
+      when(systemPropertiesRepository.findByGroupId("currency"))
+          .thenReturn(List.of(prop("currency", "fractions", "360:2")))
+          .thenReturn(List.of());
+      service.reload(ConfigGroup.CURRENCY_FRACTIONS);
+
+      service.reload(ConfigGroup.CURRENCY_FRACTIONS);
+
+      assertThat(service.getProperty(ConfigGroup.CURRENCY_FRACTIONS)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("keeps the loaded values when the query fails")
+    void keepsLoadedValues_whenQueryFails() {
+      when(systemPropertiesRepository.findByGroupId("currency"))
+          .thenReturn(List.of(prop("currency", "fractions", "360:2")))
+          .thenThrow(new IllegalStateException("database down"));
+      service.reload(ConfigGroup.CURRENCY_FRACTIONS);
+
+      service.reload(ConfigGroup.CURRENCY_FRACTIONS);
+
+      assertThat(service.getProperty(ConfigGroup.CURRENCY_FRACTIONS, "fractions"))
+          .isEqualTo("360:2");
+    }
+
+    @Test
+    @DisplayName("refreshes every config group stored under the same group id")
+    void refreshesEveryConfigGroup_sharingTheGroupId() {
+      when(systemPropertiesRepository.findByGroupId("registry"))
+          .thenReturn(List.of(prop("registry", "callback_selector", "21.00-QR")));
+
+      service.reload(ConfigGroup.REGISTRY_RESPONSE_SELECTOR);
+
+      assertThat(service.getProperty(ConfigGroup.REGISTRY_CALLBACK_SELECTOR, "callback_selector"))
+          .isEqualTo("21.00-QR");
+    }
   }
 }

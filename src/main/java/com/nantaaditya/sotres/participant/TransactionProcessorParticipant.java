@@ -54,7 +54,7 @@ import org.springframework.stereotype.Component;
  * {@link com.nantaaditya.sotres.properties.embedded.AsyncConfiguration}) — {@code CALLER_RUNS}
  * would run a full transaction (JSLT + JDBC + outbound REST) on the event loop itself once the
  * pool saturates, stalling every ISO8583 connection sharing it. A rejection here is treated as a
- * normal, non-blocking shed (DE39=96), not an error.
+ * normal, non-blocking shed (a request is answered DE39=96, a reply is dropped), not an error.
  */
 @Log4j2
 @Component
@@ -259,10 +259,15 @@ public class TransactionProcessorParticipant
 
     log.error(AppLogMessage.message("#Transaction - executor saturated, shedding RRN {}",
         IsoFieldHelper.getField(isoMessage, 37)).error(rejected));
-    ParticipantContext participantContext = new ParticipantContext();
-    participantContext.onUpdate(ctx, isoMessage, null, null, observation);
-    isoResponseSender.sendResponseWithObservation(
-        participantContext, IsoResponseCode.SYSTEM_MALFUNCTION.getCode(), rejected);
+    // only a request has someone waiting for an answer; a reply is dropped
+    if (IsoFieldHelper.isMTIRequest(isoMessage.getType())) {
+      ParticipantContext participantContext = new ParticipantContext();
+      participantContext.onUpdate(ctx, isoMessage, null, null, observation);
+      isoResponseSender.sendResponseWithObservation(
+          participantContext, IsoResponseCode.SYSTEM_MALFUNCTION.getCode(), rejected);
+    } else {
+      observation.error(rejected);
+    }
     observation.stop();
     span.end();
   }

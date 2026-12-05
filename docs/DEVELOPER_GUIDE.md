@@ -389,7 +389,8 @@ List<String> blocked = ConfigGroup.getList(systemPropertiesService, ConfigGroup.
 
 ### 5.3 Pitfalls specific to this store
 
-- **Reload only adds and overwrites; it never removes.** `reload()` re-puts every row it finds; a deleted row stays in memory until restart.
+- **Reload replaces the whole group.** A deleted row disappears from memory, and a group with no rows left becomes empty. If the
+  query fails, the previously loaded values stay and the failure is only logged.
 - **The parser is `StringTokenizer` + `split(":")`.** Values cannot contain `,` and map values cannot contain `:`. A path such as
   `http://host:8443/x` or `/api/v1/x:y` will be silently truncated.
 - **Unmapped downstream codes become DE39 `96`.** `RESPONSE_MAPPING` seeds only `00:00`. Any other downstream code — and an empty map —
@@ -925,6 +926,8 @@ NEW ──► RETRYING ──► SUCCESS                       (execute ok, or "
 
 - **"Not eligible" marks the row `SUCCESS`** (`DeadLetterProcessServiceImpl.handleNotEligibleToBeRetried`), not a distinct status. Dashboards counting `SUCCESS` will include skipped rows.
 - Replay is **sequential** within a batch; parallelise inside your processor if you need throughput.
+- An `execute` that throws is recorded as a failed attempt (`FAILED` or `EXHAUSTED`) and the batch carries on. A throw from
+  `isEligibleToBeRetried`, `onSuccess` or `onError` still ends the batch and leaves rows `RETRYING`.
 - If the process dies after rows are set to `RETRYING`, nothing resets them — they will not be picked up again (only `NEW`/`FAILED` are). Add a sweeper if that matters.
 - **The stored `payload` is the transformed request body, unmasked.** If your JSLT request template includes `.cardNo`, the PAN is persisted in `dead_letter_process.payload` (bytea).
   `apps.log.sensitive-field` masks logs, not this table. Either keep the PAN out of the request template, encrypt at rest, or restrict table access.

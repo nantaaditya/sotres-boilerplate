@@ -137,6 +137,58 @@ class DeadLetterProcessServiceImplTest {
       assertThat(dlp.getStatus()).isEqualTo(RetryStatus.SUCCESS.name());
       assertThat(processor.getSuccessCounter().get()).isEqualTo(1);
     }
+
+    @Test
+    @DisplayName("counts a throwing execute as a failed attempt and carries on with the next record")
+    void countsThrowingExecute_asFailedAttempt_andContinues() {
+      DeadLetterProcess broken = buildDlp(0, 3);
+      DeadLetterProcess healthy = buildDlp(0, 3);
+      AbstractRetryProcessorService processor =
+          new ThrowingTestProcessor(deadLetterProcessRepository, broken);
+
+      when(retryProcessorHelper.getProcessor("ORDER", "PAYMENT")).thenReturn(processor);
+      when(deadLetterProcessRepository.saveAll(anyList())).thenReturn(List.of(broken, healthy));
+
+      service.executeRetryProcess(request, List.of(broken, healthy));
+
+      assertThat(broken.getStatus()).isEqualTo(RetryStatus.FAILED.name());
+      assertThat(broken.getRetryCount()).isEqualTo(1);
+      assertThat(broken.getLastError()).isEqualTo("downstream unreachable");
+      assertThat(healthy.getStatus()).isEqualTo(RetryStatus.SUCCESS.name());
+    }
+
+    @Test
+    @DisplayName("exhausts a record whose last allowed attempt throws")
+    void exhaustsRecord_whenLastAttemptThrows() {
+      DeadLetterProcess broken = buildDlp(2, 3);
+      AbstractRetryProcessorService processor =
+          new ThrowingTestProcessor(deadLetterProcessRepository, broken);
+
+      when(retryProcessorHelper.getProcessor("ORDER", "PAYMENT")).thenReturn(processor);
+      when(deadLetterProcessRepository.saveAll(anyList())).thenReturn(List.of(broken));
+
+      service.executeRetryProcess(request, List.of(broken));
+
+      assertThat(broken.getStatus()).isEqualTo(RetryStatus.EXHAUSTED.name());
+    }
+  }
+
+  private static class ThrowingTestProcessor extends EligibleTestProcessor {
+
+    private final DeadLetterProcess broken;
+
+    ThrowingTestProcessor(DeadLetterProcessRepository repo, DeadLetterProcess broken) {
+      super(repo);
+      this.broken = broken;
+    }
+
+    @Override
+    public DeadLetterContext execute(DeadLetterProcess dlp) {
+      if (dlp == broken) {
+        throw new IllegalStateException("downstream unreachable");
+      }
+      return super.execute(dlp);
+    }
   }
 
   private static class IneligibleTestProcessor extends AbstractRetryProcessorService {

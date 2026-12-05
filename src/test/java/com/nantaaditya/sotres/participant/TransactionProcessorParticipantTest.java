@@ -468,6 +468,23 @@ class TransactionProcessorParticipantTest {
       verify(senderProtocolStrategy, never()).send(any(), any(), any());
     }
 
+    @ParameterizedTest
+    @ValueSource(ints = {0x210, 0x410, 0x430})
+    @DisplayName("a rejected reply is dropped, nobody waits for an answer to it")
+    @SuppressWarnings("unchecked")
+    void onMessage_executorRejectsReply_writesNothing(int mti) {
+      when(msg.getType()).thenReturn(mti);
+      Executor rejectingExecutor = mock(Executor.class);
+      doThrow(new RejectedExecutionException("pool saturated"))
+          .when(rejectingExecutor).execute(any());
+      TransactionProcessorParticipant p =
+          buildParticipant(List.of(routableHandler), new Semaphore(1), rejectingExecutor);
+
+      p.onMessage(ctx, msg);
+
+      verify(isoResponseSender, never()).sendResponseWithObservation(any(), any(), any());
+    }
+
     @Test
     @DisplayName("never touches the bulkhead — rejection happens before any permit would be acquired")
     @SuppressWarnings("unchecked")

@@ -84,8 +84,19 @@ public class DeadLetterProcessServiceImpl implements DeadLetterProcessService {
         handleNotEligibleToBeRetried(deadLetterProcess, processor);
         continue;
       }
-      DeadLetterContext result = processor.execute(deadLetterProcess);
-      processor.update(deadLetterProcess, result);
+      processor.update(deadLetterProcess, attempt(processor, deadLetterProcess));
+    }
+  }
+
+  // a throw must still be recorded, otherwise the row stays RETRYING and is never picked up again
+  private DeadLetterContext attempt(AbstractRetryProcessorService processor,
+      DeadLetterProcess deadLetterProcess) {
+    try {
+      return processor.execute(deadLetterProcess);
+    } catch (Exception error) {
+      log.error(AppLogMessage.message("#DeadLetterProcess - retry of {} threw",
+          deadLetterProcess.getId()).error(error));
+      return new DeadLetterContext(false, null, error);
     }
   }
 
