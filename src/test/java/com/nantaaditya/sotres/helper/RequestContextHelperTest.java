@@ -240,18 +240,20 @@ class RequestContextHelperTest {
       assertThat(result).isEqualByComparingTo(BigDecimal.ZERO);
     }
 
-    @Test
-    @DisplayName("returns zero when fractionDigit is less than 1")
-    void convertAmount_zeroFractionDigit_returnsZero() {
-      BigDecimal result = RequestContextHelper.convertAmount(new BigDecimal("50000"), 0);
-      assertThat(result).isEqualByComparingTo(BigDecimal.ZERO);
-    }
-
-    @Test
-    @DisplayName("result always has scale of 2 after HALF_UP rounding")
-    void convertAmount_anyValidInput_scaleIsTwo() {
-      BigDecimal result = RequestContextHelper.convertAmount(new BigDecimal("100001"), 2);
-      assertThat(result.scale()).isEqualTo(2);
+    @ParameterizedTest(name = "{0} with {1} decimals is {2}")
+    @CsvSource({
+        "50000,  0,  50000",
+        "0,      0,  0",
+        "1235,   3,  1.235",
+        "0,      3,  0.000",
+        "100001, 2,  1000.01",
+        "-150,   2,  -1.50",
+        "50000,  -1, 0.00"
+    })
+    @DisplayName("carries as many decimals as asked for, and a negative count gives zero")
+    void convertAmount_followsTheFractionDigit(BigDecimal minorUnits, int fractionDigit, String expected) {
+      assertThat(RequestContextHelper.convertAmount(minorUnits, fractionDigit))
+          .isEqualTo(new BigDecimal(expected));
     }
   }
 

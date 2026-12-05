@@ -480,7 +480,7 @@ the backend must already reply in `ResponseContext` shape.
 Available paths are the `RequestContext` fields (`src/main/java/.../model/dto/RequestContext.java`): `.mti .cardNo .processingCode .stan .rrn
 .additionalData .cardAcceptorTerminalId .cardAcceptorId …`, plus the nested objects `.transaction.{originalAmount, transactionFeeAmount,
 transactionAmount, originalCurrencyCode}`, `.merchant.{merchantCategoryCode, merchantName, merchantCity, merchantCountryCode}`,
-`.reversal.{originalMti, originalStan, …}`. Amounts are already converted to decimals using `currency/fractions`.
+`.reversal.{originalMti, originalStan, …}`. Amounts are already converted to decimals using `currency/fractions`: each carries exactly as many decimals as the DE49 currency is configured with (`360:2` → `1500.00`, `414:3` → `1.235`, `392:0` → `150000`); a currency that is not configured uses 2.
 
 ```sql
 INSERT INTO system_properties (group_id, property_id, property_value) VALUES (

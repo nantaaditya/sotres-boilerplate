@@ -106,11 +106,11 @@ class IsoFieldCharacterizationTest {
         "000000000250, D00000250, 360, 2.50,          2.50,      0.00",
         "000000000000, C00000000, 360, 0.00,          0.00,      0.00",
         "999999999999, C99999999, 360, 9999999999.99, 999999.99, 10000999999.98",
-        "000000001235, C00000005, 414, 1.24,          0.01,      1.24",
-        "000000150000, C00000250, 392, 0.00,          0.00,      0.00",
+        "000000001235, C00000005, 414, 1.235,         0.005,     1.240",
+        "000000150000, C00000250, 392, 150000,        250,       150250",
         "000000150000, C00000250, 999, 1500.00,       2.50,      1502.50"
     })
-    @DisplayName("are scaled by the currency and rounded to two decimals")
+    @DisplayName("carry as many decimals as the currency is configured with")
     void amounts_areScaledByCurrency(String de4, String de28, String currency,
         String original, String fee, String total) {
       Transaction transaction = contextOf(received(0x200, amounts(de4, de28, currency))).getTransaction();

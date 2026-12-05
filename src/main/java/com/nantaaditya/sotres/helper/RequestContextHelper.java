@@ -9,7 +9,6 @@ import com.nantaaditya.sotres.model.dto.RequestContext.Transaction;
 import com.nantaaditya.sotres.service.internal.SystemPropertiesService;
 import com.solab.iso8583.IsoMessage;
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.stream.Collectors;
@@ -133,13 +132,15 @@ public class RequestContextHelper {
         .build();
   }
 
+  /**
+   * Places the decimal point where the currency has it, so the result carries exactly
+   * {@code fractionDigit} decimals. A negative count is a configuration mistake and gives zero.
+   */
   static BigDecimal convertAmount(BigDecimal minorUnits, int fractionDigit) {
-    if (fractionDigit < 1 || minorUnits.signum() == 0) {
-      return BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+    if (fractionDigit < 0) {
+      return BigDecimal.ZERO.setScale(DEFAULT_FRACTION_DIGIT);
     }
 
-    return minorUnits
-        .movePointLeft(fractionDigit)
-        .setScale(2, RoundingMode.HALF_UP);
+    return minorUnits.movePointLeft(fractionDigit);
   }
 }

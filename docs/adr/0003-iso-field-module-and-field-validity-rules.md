@@ -1,4 +1,4 @@
-# ADR-0003: One module for reading ISO 8583 fields, and the validity rules for DE28, DE38 and selectors
+# ADR-0003: One module for reading ISO 8583 fields, and the rules for DE28, DE38, amounts and selectors
 
 | Field | Value |
 |-------|-------|
@@ -7,7 +7,7 @@
 | **Technical story** | No ticket (tracker link to be filled in at review) |
 | **Service** | `sotres` (So-T-Res, ISO 8583 to REST API) |
 | **Branch** | `refactor/iso-field-module` against `master` |
-| **Diff scope** | 8 code and test commits (`e57fb71` to `ba5421a`), 33 files, +1262/−389, no database migration |
+| **Diff scope** | 10 commits touching `src` since `d563594`, 33 files there, +1305/−403, no database migration |
 
 ---
 
@@ -21,10 +21,11 @@ Reading a message was spread over `IsoFieldHelper`, `RequestContextHelper`, `Req
 | - | No validity rule was defined for DE28 | The amounts sent downstream could differ from what the message meant |
 | - | Two handlers could claim the same selector | Which one ran depended on bean order, without a warning |
 | - | Matching a message against the response registry built the whole `RequestContext` | Work, and a possible exception, on the event loop for every inbound message |
+| - | The number of decimals of a downstream amount did not follow the currency configuration beyond two, and a 0-decimal currency was sent as zero | The amount sent downstream differed from the amount in the message |
 | - | `getInvoice()` threw on a DE123 shorter than 20 characters | Code reading the invoice failed on a variable length field |
 | - | `RequestContext` and `IsoFieldHelper` called each other, and amounts were parsed as `double` | Field rules had no single owner |
 
-**Environment:** Java 25, Spring Boot 4.1.1, servlet MVC with virtual threads, jReactive-8583 on Netty with j8583. This record extends D1 of ADR-0002.
+**Environment:** Java 25, Spring Boot 4.1.1, servlet MVC with virtual threads, jReactive-8583 on Netty with j8583. This record extends D1 of ADR-0002 and replaces its D6.
 
 ### Affected features and services
 
@@ -39,7 +40,7 @@ Reading a message was spread over `IsoFieldHelper`, `RequestContextHelper`, `Req
 
 ## Decision
 
-Eight decisions were made. Reasons and alternatives are in *Options Considered*.
+Nine decisions were made. Reasons and alternatives are in *Options Considered*.
 
 | # | Ticket | Decision | Summary |
 |---|--------|----------|---------|
@@ -51,6 +52,7 @@ Eight decisions were made. Reasons and alternatives are in *Options Considered*.
 | **D6** | - | Amounts are computed in `BigDecimal`, and only digits are an amount | A reply whose DE4 is not all digits, including forms a Java number parser accepts, counts as zero. A reply without DE4 still carries no amounts |
 | **D7** | - | A short DE123 is read as far as it goes | The first ten characters are the invoice number, the next ten the original invoice number, and what lies beyond the end is absent (`null`). A blank value is split the same way, where it used to be returned whole in both parts |
 | **D8** | - | DE48 has one parser with two ways of failing | `AdditionalData.parse` throws, for callers that need the content. `tagsOrEmpty` reads an unparsable value as no tags, for routing. Parsing is all or nothing and nothing is cached |
+| **D9** | - | An amount has as many decimals as its currency is configured with | The `currency` / `fractions` entry for DE49 places the decimal point, for 0 decimals as much as for 3, and nothing is rounded. A currency that is not configured uses 2, and a negative count gives zero. Replaces ADR-0002 D6 |
 
 ### Breaking change in `IsoFieldHelper`
 
@@ -94,6 +96,9 @@ The TLV tag and length sizes are no longer arguments: DE48 is the only user and 
 | | Alternative not documented, to be filled in at review | - | - |
 | **D8** | One parser, two failure treatments | **Chosen** | Routing must not drop network messages that carry something else in DE48, while a caller asking for the content must learn that it is unreadable |
 | | Make both lenient or both strict | Rejected | Lenient hides corrupt data from callers; strict breaks routing |
+| **D9** | Follow the configured number of decimals | **Chosen** | The configuration states where the decimal point of a currency is |
+| | Keep sending zero for a 0-decimal currency | Rejected | It was decided that the configuration applies to it too |
+| | Keep rounding to two decimals | Rejected | Amount, fee and total stop adding up for a 3-decimal currency |
 
 ---
 
@@ -108,7 +113,8 @@ The TLV tag and length sizes are no longer arguments: DE48 is the only user and 
 | P3 | A request whose fee cannot be read is refused instead of forwarded | D3 |
 | P4 | An ambiguous selector is found at deployment | D4 |
 | P5 | Less work and one failure path fewer on the event loop | D5 |
-| P6 | The JSON sent downstream, the selector, the correlation id and the amounts are pinned by tests written before the module was introduced and left unchanged by it | D1, D6, D8 |
+| P6 | The JSON sent downstream, the selector, the correlation id and the amounts are pinned by tests written before the module was introduced, which the module did not need to change | D1, D6, D8 |
+| P7 | Amount, fee and total keep the precision of the currency | D9 |
 
 ### Negative
 
@@ -119,6 +125,7 @@ The TLV tag and length sizes are no longer arguments: DE48 is the only user and 
 | N3 | Requests, including reversals and advices, with a DE28 that was tolerated before are now refused | D3 |
 | N4 | A deployment with two handlers on one selector no longer starts | D4 |
 | N5 | A reply whose DE4 is not all digits is treated as having no readable amount | D6 |
+| N6 | Downstream receives a different number of decimals for currencies not configured with 2, and a real amount where a 0-decimal currency used to send zero | D9 |
 
 ### Known limitations
 
@@ -133,7 +140,7 @@ The TLV tag and length sizes are no longer arguments: DE48 is the only user and 
 
 | Item | Value | Note |
 |------|-------|------|
-| None | - | - |
+| `system_properties`: `currency` / `fractions` | unchanged key | The values now decide the decimals of every amount sent downstream (D9) |
 
 ### Actions before deployment
 
@@ -143,6 +150,7 @@ The TLV tag and length sizes are no longer arguments: DE48 is the only user and 
 | 2 | Check that no two handlers report the same selector | Dev | The application would not start (D4) |
 | 3 | Update derived code that uses the removed methods | Dev | Breaking change (D1) |
 | 4 | Confirm with the acquirer that `000000` in DE38 on a decline is not read as an authorization | Dev | A blank approval code used to leave DE38 as spaces (D2) |
+| 5 | Check the configured decimals of every currency, and that downstream accepts amounts with that many | Dev | Behaviour change for currencies not configured with 2 (D9) |
 
 ---
 
@@ -164,4 +172,4 @@ The TLV tag and length sizes are no longer arguments: DE48 is the only user and 
 | Developer guide | `docs/DEVELOPER_GUIDE.md` |
 | Transaction rules | `README.md` |
 
-Verification: `mvn clean verify` on 2026-12-05 at `ba5421a` ran 741 tests without failures, with the coverage and PMD gates met.
+Verification: `mvn clean verify` on 2026-12-05, including D9, ran 748 tests without failures, with the coverage and PMD gates met. D9 changed two rows of the pinning tests (currencies with 3 and 0 decimals); the rest are as written before the module.

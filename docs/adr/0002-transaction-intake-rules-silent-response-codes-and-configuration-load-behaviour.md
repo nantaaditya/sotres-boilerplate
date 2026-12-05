@@ -48,7 +48,7 @@ Six decisions were made. Reasons and alternatives are in *Options Considered*.
 | **D3** | - | Selected downstream response codes get no ISO reply | `system_properties` group `response`, property `silent_codes` (`SILENT_RESPONSE_CODE`), matched against the issuer's code before `RESPONSE_MAPPING`; an empty list means none. Other failures while processing an answer still reply `96` |
 | **D4** | - | No built-in masking list | Field masking comes from configuration only; empty configuration means no masking |
 | **D5** | - | A failure to load configuration at startup stays a log entry | The application starts without the failed configuration |
-| **D6** | - | A currency with 0 decimals keeps its current conversion | `RequestContextHelper.convertAmount` returns `0` for it |
+| **D6** | - | A currency with 0 decimals keeps its current conversion | `RequestContextHelper.convertAmount` returns `0` for it. *Replaced by ADR-0003 D9* |
 
 Defect fixes without a design choice: every digit of the DE28 fee is read; a saturated executor answers `96` only to requests; a reload replaces a whole configuration group and keeps the loaded values if the query fails; a dead-letter `execute` that throws counts as a failed attempt; a response without DE48 is classified as orphan; the callback handler restores the event loop MDC after each message.
 
