@@ -63,12 +63,19 @@ public class SignOnManager {
     }
   }
 
-  /** Sign on asked for locally. Without a connection it is sent once there is one. */
+  /**
+   * Sign on asked for locally. Without a connection it is sent once there is one. While signed on
+   * it is sent a single time: there is nothing to retry for.
+   */
   public void requestSignOn() {
     synchronized (lock) {
       isSignedOff = false;
       if (channel == null) {
         log.warn(AppLogMessage.message("#Network - not connected, sign on is not sent now"));
+        return;
+      }
+      if (healthCheckHelper.isSignedOn()) {
+        send(channel);
         return;
       }
       startSigningOn();
@@ -96,7 +103,8 @@ public class SignOnManager {
 
   /**
    * Reply to a sign on of ours, matched on the STAN (DE11). An approval of any unanswered attempt
-   * signs us on; whatever arrives for the other attempts after that is ignored.
+   * signs us on; whatever arrives for the other attempts after that is ignored. A decline never
+   * takes away a session that is already approved: a dead one is left to the echo to find.
    */
   public void onReply(String stan, String responseCode) {
     synchronized (lock) {
@@ -106,12 +114,15 @@ public class SignOnManager {
         return;
       }
       boolean isApproved = IsoResponseCode.APPROVED.getCode().equals(responseCode);
-      markSignedOn(isApproved);
       if (isApproved) {
+        markSignedOn(true);
         abandonSignOn();
-      } else {
-        log.warn(AppLogMessage.message("#Network - sign on declined with response code {}",
-            String.valueOf(responseCode)));
+        return;
+      }
+      log.warn(AppLogMessage.message("#Network - sign on declined with response code {}",
+          String.valueOf(responseCode)));
+      if (!healthCheckHelper.isSignedOn()) {
+        markSignedOn(false);
       }
     }
   }
@@ -140,7 +151,7 @@ public class SignOnManager {
       echoFailures++;
       log.warn(AppLogMessage.message("#Network - echo failure {} of {}", echoFailures, maxFailure));
       if (echoFailures >= maxFailure) {
-        log.warn(AppLogMessage.message("#Network - unhealthy after {} failed echoes, signing on again",
+        log.warn(AppLogMessage.message("#Network - not signed on after {} failed echoes, signing on again",
             echoFailures));
         markSignedOn(false);
         if (channel != null) {
@@ -154,7 +165,6 @@ public class SignOnManager {
     session++;
     echoFailures = 0;
     healthCheckHelper.setIsSignedOn(isSignedOn);
-    healthCheckHelper.setIsHealthy(isSignedOn);
   }
 
   private void startSigningOn() {

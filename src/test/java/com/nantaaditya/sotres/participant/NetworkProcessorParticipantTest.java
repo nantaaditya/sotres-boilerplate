@@ -121,15 +121,14 @@ class NetworkProcessorParticipantTest {
   class HandleSignOn {
 
     @Test
-    @DisplayName("0x800 request: sets isSignedOn/isHealthy true and sends APPROVED response")
-    void signOn_request_setsHealthyAndSendsApprovedResponse() {
+    @DisplayName("0x800 request: sets isSignedOn true and sends APPROVED response")
+    void signOn_request_signsOnAndSendsApprovedResponse() {
       when(msg.getType()).thenReturn(0x800);
       when(msg.getField(70)).thenReturn(isoValue("001"));
 
       participant.onMessage(ctx, msg);
 
       assertThat(healthCheckHelper.isSignedOn()).isTrue();
-      assertThat(healthCheckHelper.isHealthy()).isTrue();
       verify(isoResponseSender).sendResponse(ctx, msg, "00");
     }
 
@@ -280,14 +279,12 @@ class NetworkProcessorParticipantTest {
     @DisplayName("echo and cut over leave health state untouched")
     void echoAndCutOver_request_keepHealthState(String nic) {
       healthCheckHelper.setIsSignedOn(true);
-      healthCheckHelper.setIsHealthy(true);
       when(msg.getType()).thenReturn(0x800);
       when(msg.getField(70)).thenReturn(isoValue(nic));
 
       participant.onMessage(ctx, msg);
 
       assertThat(healthCheckHelper.isSignedOn()).isTrue();
-      assertThat(healthCheckHelper.isHealthy()).isTrue();
     }
   }
 

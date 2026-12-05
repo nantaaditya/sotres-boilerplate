@@ -53,26 +53,24 @@ class CustomHealthConfigurationTest {
   }
 
   @Test
-  @DisplayName("health includes healthy and signOn details reflecting HealthCheckHelper state")
-  void health_includesHealthyAndSignOnDetails() {
+  @DisplayName("health includes the signOn detail reflecting HealthCheckHelper state")
+  void health_includesSignOnDetail() {
     when(enhancedIsoClient.isConnected()).thenReturn(true);
-    healthCheckHelper.setIsHealthy(true);
     healthCheckHelper.setIsSignedOn(true);
 
     Health health = config.health();
 
-    assertThat(health.getDetails()).containsEntry("healthy", true);
     assertThat(health.getDetails()).containsEntry("signOn", true);
+    assertThat(health.getDetails()).containsOnlyKeys("connected", "signOn");
   }
 
   @Test
-  @DisplayName("health reflects false healthy and signOn when not set")
-  void health_whenHealthyAndSignOnFalse_reflectsInDetails() {
+  @DisplayName("health reflects a false signOn when not signed on")
+  void health_whenNotSignedOn_reflectsInDetails() {
     when(enhancedIsoClient.isConnected()).thenReturn(true);
 
     Health health = config.health();
 
-    assertThat(health.getDetails()).containsEntry("healthy", false);
     assertThat(health.getDetails()).containsEntry("signOn", false);
   }
 }

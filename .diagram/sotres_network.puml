@@ -29,7 +29,7 @@ loop every ECHO_INTERVAL
 end
 note right of SignOn
   after ECHO_MAX_FAILURE failures in a row:
-  signed off, unhealthy, sign on repeated
+  not signed on, sign on repeated
 end note
 Monitor -> Server: 0800 DE70=301 after NETWORK_IDLE_TIMEOUT\nof silence (reply not tracked)
 
@@ -50,5 +50,5 @@ end note
 
 == Connection lost ==
 Monitor -> SignOn: onDisconnected()
-note right of SignOn: retry stops, signed off;\nthe library reconnects every RECONNECT_INTERVAL
+note right of SignOn: retry stops, not signed on;\nthe library reconnects every RECONNECT_INTERVAL
 @enduml

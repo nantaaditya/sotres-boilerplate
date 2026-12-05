@@ -22,32 +22,6 @@ class HealthCheckHelperTest {
   }
 
   @Nested
-  @DisplayName("isHealthy()")
-  class IsHealthy {
-
-    @Test
-    @DisplayName("defaults to false on construction")
-    void isHealthy_initialState_isFalse() {
-      assertThat(healthCheckHelper.isHealthy()).isFalse();
-    }
-
-    @Test
-    @DisplayName("returns true after setIsHealthy(true)")
-    void isHealthy_afterSetTrue_returnsTrue() {
-      healthCheckHelper.setIsHealthy(true);
-      assertThat(healthCheckHelper.isHealthy()).isTrue();
-    }
-
-    @Test
-    @DisplayName("returns false after toggling back to false")
-    void isHealthy_afterSetTrueThenFalse_returnsFalse() {
-      healthCheckHelper.setIsHealthy(true);
-      healthCheckHelper.setIsHealthy(false);
-      assertThat(healthCheckHelper.isHealthy()).isFalse();
-    }
-  }
-
-  @Nested
   @DisplayName("isSignedOn()")
   class IsSignedOn {
 
@@ -74,25 +48,6 @@ class HealthCheckHelperTest {
   }
 
   @Nested
-  @DisplayName("state independence")
-  class StateIndependence {
-
-    @Test
-    @DisplayName("setting isHealthy does not affect isSignedOn")
-    void setHealthy_doesNotAffectSignedOn() {
-      healthCheckHelper.setIsHealthy(true);
-      assertThat(healthCheckHelper.isSignedOn()).isFalse();
-    }
-
-    @Test
-    @DisplayName("setting isSignedOn does not affect isHealthy")
-    void setSignedOn_doesNotAffectHealthy() {
-      healthCheckHelper.setIsSignedOn(true);
-      assertThat(healthCheckHelper.isHealthy()).isFalse();
-    }
-  }
-
-  @Nested
   @DisplayName("concurrent access")
   class ConcurrentAccess {
 
@@ -106,8 +61,8 @@ class HealthCheckHelperTest {
       for (int i = 0; i < threadCount; i++) {
         final boolean value = i % 2 == 0;
         executor.submit(() -> {
-          healthCheckHelper.setIsHealthy(value);
-          healthCheckHelper.isHealthy();
+          healthCheckHelper.setIsSignedOn(value);
+          healthCheckHelper.isSignedOn();
           latch.countDown();
         });
       }
@@ -117,7 +72,7 @@ class HealthCheckHelperTest {
 
       assertThat(completed).isTrue();
       // The final value is non-deterministic; we only verify no exception occurred
-      assertThat(healthCheckHelper.isHealthy()).isIn(true, false);
+      assertThat(healthCheckHelper.isSignedOn()).isIn(true, false);
     }
   }
 }

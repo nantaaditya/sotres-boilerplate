@@ -81,12 +81,10 @@ class ConnectionLifecycleTest {
     client = connect(true);
     assertThat(host.awaitMessage(SIGN_ON, TIMEOUT)).isNotNull();
     healthCheckHelper.setIsSignedOn(true);
-    healthCheckHelper.setIsHealthy(true);
 
     host.disconnectClient();
 
-    await().atMost(TIMEOUT).until(() ->
-        !healthCheckHelper.isSignedOn() && !healthCheckHelper.isHealthy());
+    await().atMost(TIMEOUT).until(() -> !healthCheckHelper.isSignedOn());
     assertThat(host.awaitMessage(SIGN_ON, TIMEOUT)).isNotNull();
     await().atMost(TIMEOUT).untilAsserted(() ->
         assertThat(logs.messages()).anyMatch(m -> m.contains("#Channel - disconnected from")));

@@ -186,7 +186,9 @@ Receives inbound ISO 8583 messages (e.g. `0200` authorization) from the upstream
 Sign-on is sent after every (re)connect and repeated until the host approves it. While not signed on,
 inbound transaction requests are answered with DE39 `91` and outbound requests are rejected. After a
 sign-off (from this API or the host) the TCP connection stays open, and only a manual sign-on or a
-sign-on request from the host lifts it. A restart does not remember it.
+sign-on request from the host lifts it. A restart does not remember it. A sign-on requested while
+already signed on is sent once, and a decline leaves the approved session in place. The gateway
+supports one instance per ISO server.
 
 **`GET /internal-api/network/sign-on`**
 Initiates the ISO 8583 sign-on handshake with the upstream host.

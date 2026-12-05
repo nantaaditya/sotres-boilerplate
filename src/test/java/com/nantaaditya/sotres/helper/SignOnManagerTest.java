@@ -76,7 +76,6 @@ class SignOnManagerTest {
 
     assertThat(sentCount()).isZero();
     assertThat(healthCheckHelper.isSignedOn()).isTrue();
-    assertThat(healthCheckHelper.isHealthy()).isTrue();
   }
 
   @Test
@@ -169,7 +168,6 @@ class SignOnManagerTest {
     manager.onDisconnected();
 
     assertThat(healthCheckHelper.isSignedOn()).isFalse();
-    assertThat(healthCheckHelper.isHealthy()).isFalse();
     elapse(RETRY_MS * 2);
     assertThat(sentCount()).isZero();
 
@@ -277,7 +275,6 @@ class SignOnManagerTest {
     manager.onEchoResult(manager.session(), false);
 
     assertThat(healthCheckHelper.isSignedOn()).isFalse();
-    assertThat(healthCheckHelper.isHealthy()).isFalse();
     assertThat(sentCount()).isEqualTo(1);
     elapse(RETRY_MS);
     assertThat(sentCount()).isEqualTo(1);
@@ -327,6 +324,54 @@ class SignOnManagerTest {
     }
 
     assertThat(sentCount()).isZero();
+  }
+
+  @Test
+  @DisplayName("a sign on requested while signed on is sent once, without a retry")
+  void requestWhileSignedOn_sentOnce() {
+    SignOnManager manager = signedOnManager();
+
+    manager.requestSignOn();
+
+    assertThat(sentCount()).isEqualTo(1);
+    elapse(RETRY_MS * 3);
+    assertThat(sentCount()).isZero();
+    assertThat(healthCheckHelper.isSignedOn()).isTrue();
+  }
+
+  @Test
+  @DisplayName("a declined sign on keeps the session that is already approved")
+  void declinedWhileSignedOn_keepsSession() {
+    SignOnManager manager = signedOnManager();
+    manager.requestSignOn();
+
+    try (LogCapture logs = LogCapture.start()) {
+      manager.onReply(latestStan(), "94");
+      await().untilAsserted(() -> assertThat(logs.warnings())
+          .anyMatch(message -> message.contains("declined with response code 94")));
+    }
+    elapse(RETRY_MS * 3);
+
+    assertThat(healthCheckHelper.isSignedOn()).isTrue();
+    assertThat(sentCount()).isZero();
+  }
+
+  @Test
+  @DisplayName("a declined sign on does not reset the count of failed echoes")
+  void declinedWhileSignedOn_keepsEchoFailures() {
+    SignOnManager manager = signedOnManager();
+    long session = manager.session();
+    manager.onEchoResult(session, false);
+    manager.onEchoResult(session, false);
+    manager.requestSignOn();
+    manager.onReply(latestStan(), "94");
+
+    manager.onEchoResult(session, false);
+
+    assertThat(healthCheckHelper.isSignedOn()).isFalse();
+    assertThat(sentCount()).isEqualTo(1);
+    elapse(RETRY_MS);
+    assertThat(sentCount()).isEqualTo(1);
   }
 
   private SignOnManager signedOnManager() {

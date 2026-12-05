@@ -234,9 +234,11 @@ Query parameters:
 **Note:** `NetworkService.sendSignOn` is `@Async` (fire-and-forget on Spring's default task executor —
 no `defaultAsyncTaskExecutor` qualifier, unlike the dead-letter/event-log endpoints below). The
 `200`/`data: true` response confirms only that the request was accepted, not that the ISO8583
-sign-on handshake actually completed; a downstream failure inside `sendMessage` is caught and
-logged, never surfaced back to the caller. The sign-on is then repeated every
-`SIGN_ON_RETRY_INTERVAL` until the host approves it; `/actuator/health` shows the resulting state.
+sign-on handshake actually completed; a failure to build or send it is logged, never surfaced back
+to the caller. While not signed on, the sign-on is repeated every `SIGN_ON_RETRY_INTERVAL` until the
+host approves it. While already signed on it is sent once, and a decline only logs a warning: the
+approved session stays. `/actuator/health` shows the state: status and `connected` follow the TCP
+connection, `signOn` follows the session.
 
 ---
 
