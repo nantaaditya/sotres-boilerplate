@@ -1,96 +1,96 @@
-# ADR-0001: Siklus sesi ISO8583 (reconnect, sign-on, echo), konfigurasi waktu dalam milidetik, dan PMD gate tanpa baseline
+# ADR-0001: ISO8583 session lifecycle (reconnect, sign-on, echo), time settings in milliseconds, and a PMD gate without a baseline
 
-| Field | Isi |
-|-------|-----|
-| **Status** | Proposed (2026-12-05), menunggu push, pull request, dan review |
-| **Deciders** | diisi saat review |
-| **Technical story** | Tanpa tiket (tautan Jira diisi saat review) |
+| Field | Value |
+|-------|-------|
+| **Status** | Proposed (2026-12-05), branch pushed, awaiting pull request review and merge |
+| **Deciders** | to be filled in at review |
+| **Technical story** | No ticket (tracker link to be filled in at review) |
 | **Service** | `sotres` (So-T-Res, ISO 8583 to REST API) |
-| **Branch** | `chore/pmd-gate` terhadap `origin/master` |
-| **Cakupan diff** | 24 commit, 91 file, +2447/−426 (tanpa commit ADR ini), tanpa migrasi database |
+| **Branch** | `chore/pmd-gate` against `origin/master` |
+| **Diff scope** | 26 commits, 92 files, +2648/−426 (including the earlier ADR and diagram commits), no database migration |
 
 ---
 
 ## Context
 
-Koneksi ke ISO server belum punya siklus sesi yang pasti: kegagalan koneksi pertama merusak startup, sign-on tidak dijamin terjadi setelah reconnect, dan transaksi tetap diproses tanpa sesi yang disetujui. Selain itu, satuan konfigurasi waktu tidak seragam dan kualitas kode belum dijaga oleh build.
+The connection to the ISO server had no defined session lifecycle: a failed first connection broke startup, a sign-on after reconnect was not guaranteed, and transactions were processed without an approved session. Time settings also used mixed units, and the build did not guard code quality.
 
-| Tiket | Masalah di `origin/master` | Akibat |
-|-------|---------------------------|--------|
-| - | Koneksi pertama yang gagal melempar exception, sementara Netty tetap mencoba reconnect | Proses tertinggal dengan Tomcat dan database tertutup, tetapi host melihat koneksi hidup |
-| - | Sign-on tidak diulang sampai disetujui, dan status sign-off tidak menahan transaksi | Aplikasi dapat bekerja tanpa sesi yang sah |
-| - | Message tanpa DE48 berformat TLV gagal saat pembentukan selector | Balasan sign-on tidak pernah diproses |
-| - | Timer idle tidak pernah terpasang, dan sebagian env waktu memakai detik | Konfigurasi menyesatkan, dan tidak ada keepalive saat scheduled echo mati |
-| - | Tidak ada static analysis gate | Pelanggaran baru tidak menggagalkan build |
+| Ticket | Problem on `origin/master` | Consequence |
+|--------|----------------------------|-------------|
+| - | A failed first connection threw an exception while Netty kept reconnecting | The process was left with Tomcat and the database closed, while the host saw a live connection |
+| - | Sign-on was not repeated until approved, and a sign-off did not hold back transactions | The application could work without a valid session |
+| - | A message without a TLV DE48 failed during selector creation | The sign-on reply was never processed |
+| - | The idle timer was never installed, and some time variables used seconds | Misleading configuration, and no keepalive when the scheduled echo was off |
+| - | There was no static analysis gate | New violations did not fail the build |
 
-**Lingkungan:** Java 25, Spring Boot 4.1.1, servlet MVC dengan virtual threads, transport jReactive-8583 1.5.1 di atas Netty, PostgreSQL. Event loop Netty tidak boleh diblok.
+**Environment:** Java 25, Spring Boot 4.1.1, servlet MVC with virtual threads, jReactive-8583 1.5.1 transport on Netty, PostgreSQL. The Netty event loop must not be blocked.
 
-### Fitur dan service yang terdampak
+### Affected features and services
 
-| Fitur | Class utama | Layanan eksternal yang disentuh |
-|-------|-------------|----------------------------------|
-| Koneksi dan startup | `CoreConfiguration`, `ConnectionMonitor`, `EnhancedIsoClient` | ISO server |
-| Sesi jaringan | `SignOnManager`, `EchoTracker`, `NetworkService`, `NetworkProcessorParticipant` | ISO server |
-| Transaksi inbound dan outbound | `TransactionProcessorParticipant`, `EnhancedIsoClient` | ISO server, downstream REST |
-| Konfigurasi waktu | `IsoMessageNetworkConfiguration`, `AsyncTaskConfiguration`, `CaffeineCacheHelper` | - |
-| Kualitas build | `pom.xml`, `config/pmd/ruleset-gate.xml`, `BaseClient` | - |
+| Feature | Main classes | External service touched |
+|---------|--------------|--------------------------|
+| Connection and startup | `CoreConfiguration`, `ConnectionMonitor`, `EnhancedIsoClient` | ISO server |
+| Network session | `SignOnManager`, `EchoTracker`, `NetworkService`, `NetworkProcessorParticipant` | ISO server |
+| Inbound and outbound transactions | `TransactionProcessorParticipant`, `EnhancedIsoClient` | ISO server, downstream REST |
+| Time settings | `IsoMessageNetworkConfiguration`, `AsyncTaskConfiguration`, `CaffeineCacheHelper` | - |
+| Build quality | `pom.xml`, `config/pmd/ruleset-gate.xml`, `BaseClient` | - |
 
 ---
 
 ## Decision
 
-Sebelas keputusan diambil. Istilah status sesi: **Signed On** berarti sesi disetujui, **Not Signed On** berarti belum disetujui dan dipulihkan otomatis, **Signed Off** berarti sengaja ditahan sampai ada sign-on. Alasan dan alternatif ada di bagian *Options Considered*.
+Eleven decisions were made. Session state terms: **Signed On** means the session is approved, **Not Signed On** means it is not yet approved and is recovered automatically, **Signed Off** means it is held deliberately until a sign-on. Reasons and alternatives are in *Options Considered*.
 
-| # | Tiket | Keputusan | Ringkasan |
-|---|-------|-----------|-----------|
-| **D1** | - | Aplikasi tetap start saat ISO server tidak terjangkau | Percobaan pertama ditunggu tetapi tidak wajib berhasil; reconnect diserahkan ke library setiap `RECONNECT_INTERVAL`, tiap percobaan dicatat `ConnectionMonitor` |
-| **D2** | - | Sign-on dikirim setelah setiap koneksi terbentuk dan diulang sampai disetujui | `SignOnManager`, `AUTO_SIGN_ON_ENABLED`, `SIGN_ON_RETRY_INTERVAL`; penolakan dicatat WARN beserta DE39. Sign-on yang diminta saat sudah Signed On dikirim sekali, dan penolakannya tidak menggugurkan sesi |
-| **D3** | - | Sign-off menahan message tanpa memutus TCP | Hanya sign-on manual atau request sign-on dari host yang membukanya, juga setelah reconnect; status tidak disimpan melewati restart |
-| **D4** | - | Transaksi ditolak selama belum sign-on | Request inbound dibalas DE39 `91`, kirim outbound ditolak; response atas request sebelumnya dan message `08xx` tetap lewat |
-| **D5** | - | Balasan sign-on dicocokkan dengan STAN (DE11) | Hanya balasan untuk percobaan yang belum dijawab yang dihitung, maksimal 20 STAN terakhir |
-| **D6** | - | Setiap echo ditunggu balasannya | Setelah `ECHO_MAX_FAILURE` kegagalan beruntun, sesi menjadi Not Signed On dan sign-on diulang |
-| **D7** | - | Aplikasi memasang timer idle sendiri | `IdleStateHandler` dalam milidetik (`NETWORK_IDLE_TIMEOUT`), mengirim echo `0800` DE70 `301` |
-| **D8** | - | Semua env waktu dalam milidetik | Lima env `*_SECONDS` berganti nama; `TIME_OUT_SECOND` menjadi `NETWORK_TIME_OUT` dan nama lama tetap dibaca |
-| **D9** | - | PMD gate di `mvn verify` tanpa baseline | Ruleset `config/pmd/ruleset-gate.xml`; `createRestSender` menjadi `final`, `IsoCallbackConstant.MTIs` menjadi `MTIS` |
-| **D10** | - | Satu instance per ISO server | Status sesi disimpan di memori; ISO server menganggap koneksi lama tidak valid saat ada koneksi baru |
-| **D11** | - | Detail health `healthy` dihapus | `UP`/`DOWN` dan `connected` mengikuti koneksi TCP, `signOn` mengikuti sesi |
+| # | Ticket | Decision | Summary |
+|---|--------|----------|---------|
+| **D1** | - | The application starts while the ISO server is unreachable | The first attempt is awaited but need not succeed; reconnecting is left to the library every `RECONNECT_INTERVAL`, and `ConnectionMonitor` logs each attempt |
+| **D2** | - | A sign-on is sent after every established connection and repeated until approved | `SignOnManager`, `AUTO_SIGN_ON_ENABLED`, `SIGN_ON_RETRY_INTERVAL`; a decline is logged as WARN with DE39. A sign-on requested while already Signed On is sent once, and its decline does not drop the session |
+| **D3** | - | A sign-off holds back messages without closing TCP | Only a manual sign-on or a sign-on request from the host lifts it, also after a reconnect; the state is not kept across a restart |
+| **D4** | - | Transactions are refused while not signed on | Inbound requests are answered with DE39 `91`, outbound sends are rejected; responses to earlier requests and `08xx` messages still pass |
+| **D5** | - | Sign-on replies are matched by STAN (DE11) | Only replies to unanswered attempts count, up to the last 20 STANs |
+| **D6** | - | Every echo waits for its reply | After `ECHO_MAX_FAILURE` consecutive failures the session becomes Not Signed On and the sign-on is repeated |
+| **D7** | - | The application installs its own idle timer | `IdleStateHandler` in milliseconds (`NETWORK_IDLE_TIMEOUT`), sending an `0800` echo with DE70 `301` |
+| **D8** | - | All time variables are in milliseconds | Five `*_SECONDS` variables are renamed; `TIME_OUT_SECOND` becomes `NETWORK_TIME_OUT` and the old name is still read |
+| **D9** | - | PMD gate in `mvn verify` without a baseline | Ruleset `config/pmd/ruleset-gate.xml`; `createRestSender` becomes `final`, `IsoCallbackConstant.MTIs` becomes `MTIS` |
+| **D10** | - | One instance per ISO server | Session state is held in memory; the ISO server treats the old connection as invalid when a new one arrives |
+| **D11** | - | The `healthy` health detail is removed | `UP`/`DOWN` and `connected` follow the TCP connection, `signOn` follows the session |
 
-Perbaikan pendukung tanpa pilihan desain: message dengan DE48 kosong atau bukan TLV tidak lagi dibuang; handler error tetap bekerja saat exception tanpa message; nilai `SIGN_ON_RETRY_INTERVAL`, `ECHO_MAX_FAILURE`, dan `NETWORK_IDLE_TIMEOUT` yang tidak positif menggagalkan startup; kegagalan menyimpan dead letter dicatat beserta `requestId`.
+Supporting fixes without a design choice: messages with an empty or non-TLV DE48 are no longer dropped; error handlers keep working when an exception has no message; a non-positive `SIGN_ON_RETRY_INTERVAL`, `ECHO_MAX_FAILURE` or `NETWORK_IDLE_TIMEOUT` fails startup; a failure to save a dead letter is logged with the `requestId`.
 
 ---
 
 ## Options Considered
 
-| # | Pilihan | Status | Alasan |
-|---|---------|--------|--------|
-| **D1** | Tetap hidup dan biarkan library reconnect | **Dipilih** | Sesuai rencana auto-retry koneksi ke host |
-| | Fail fast: matikan client, proses keluar | Ditolak | Retry menjadi bergantung pada restart oleh orchestrator |
-| | Mekanisme retry buatan sendiri | Ditolak | Library sudah melakukan retry; lapisan tambahan berisiko membuat koneksi ganda |
-| **D2** | Retry sampai disetujui | **Dipilih** | Penolakan sementara dari host tidak menghentikan upaya sign-on |
-| | Retry hanya sampai ada balasan apa pun | Ditolak | Satu penolakan membuat aplikasi tidak pernah sign-on tanpa tindakan manual |
-| | Penolakan saat sudah Signed On menggugurkan sesi | Ditolak | Satu permintaan manual dapat menghentikan semua transaksi; sesi yang mati sudah dideteksi echo |
-| **D3** | TCP tetap terbuka, message tidak diteruskan | **Dipilih** | Keputusan atas perilaku sign-off dari kedua arah |
-| | Putuskan koneksi TCP saat sign-off | Ditolak | Diputuskan koneksi tetap tersambung |
-| | Simpan status sign-off melewati restart | Ditolak | Diputuskan tidak diperlukan |
-| **D4** | Tolak semua request transaksi, termasuk reversal dan advice | **Dipilih** | ISO server akan mengirim ulang |
-| | Loloskan reversal dan advice | Ditolak | Tidak diperlukan karena ada retry dari ISO server |
-| **D5** | Simpan semua STAN yang belum dijawab | **Dipilih** | Balasan terlambat tidak membatalkan sesi yang sudah disetujui |
-| | Cocokkan hanya STAN terakhir | Ditolak | Host yang selalu lebih lambat dari interval retry tidak akan pernah disetujui |
-| | Terima balasan tanpa pencocokan | Ditolak | Penolakan terlambat membuat aplikasi signed off setelah retry berhenti, sehingga semua transaksi ditolak |
-| **D6** | Lacak balasan echo dan sign-on ulang setelah N kegagalan | **Dipilih** | Sesi yang tidak merespons terdeteksi dan dipulihkan |
-| | Alternatif belum didokumentasikan, diisi saat review | - | - |
-| **D7** | Timer sendiri dan echo `0800` milik aplikasi | **Dipilih** | Format sama dengan message jaringan lain, dan tidak bergantung pada echo listener library |
-| | Aktifkan timer bawaan library | Ditolak | Hanya terpasang bersama echo listener library, dengan heartbeat `0804` tanpa DE70 |
-| | Pakai `network.time-out` sebagai idle timeout | Ditolak | Waktu tunggu balasan dan masa hening berbeda, dan idle perlu lebih besar dari `ECHO_INTERVAL` |
-| **D8** | Nama baru tanpa fallback untuk env `*_SECONDS` | **Dipilih** | Nilai lama dalam detik tidak mungkin terbaca sebagai milidetik |
-| | Fallback ke nama lama | Ditolak | Angka detik akan ditafsirkan sebagai milidetik; fallback hanya aman untuk `TIME_OUT_SECOND` yang memang milidetik |
-| **D9** | Gate penuh setelah semua pelanggaran dibereskan | **Dipilih** | Setiap pelanggaran rule gate menggagalkan build |
-| | Pertahankan baseline | Ditolak | Dipakai sebagai tahap awal; pelanggaran baru dari rule yang sudah terdaftar pada class yang sama lolos |
-| | Masukkan `AvoidCatchingGenericException` ke gate | Ditolak | Hanya dijadikan sinyal review |
-| **D10** | Satu instance per ISO server | **Dipilih** | Pembatalan koneksi lama ditangani ISO server, dan sign-off dilakukan sebelum rolling deployment |
-| | Beberapa instance untuk satu ISO server | Ditolak | Tidak diperbolehkan |
-| **D11** | Hapus `healthy` | **Dipilih** | Nilainya bergantung pada urutan kejadian, bukan status; `connected` dan `signOn` sudah cukup |
-| | Ubah `UP`/`DOWN` mengikuti sign-on | Ditolak | Aplikasi adalah ISO8583 client: TCP dapat tersambung sebelum sign-on dimulai |
+| # | Option | Status | Reason |
+|---|--------|--------|--------|
+| **D1** | Stay up and let the library reconnect | **Chosen** | Matches the plan to retry the host connection automatically |
+| | Fail fast: shut the client down and exit | Rejected | Retrying would depend on a restart by the orchestrator |
+| | A custom retry mechanism | Rejected | The library already retries; another layer risks duplicate connections |
+| **D2** | Retry until approved | **Chosen** | A temporary decline from the host does not end the sign-on effort |
+| | Retry only until any reply arrives | Rejected | A single decline would leave the application never signed on without manual action |
+| | A decline while Signed On drops the session | Rejected | One manual request could stop all transactions; a dead session is already detected by the echo |
+| **D3** | TCP stays open, messages are not forwarded | **Chosen** | Decided behaviour for a sign-off from either direction |
+| | Close the TCP connection on sign-off | Rejected | It was decided that the connection stays open |
+| | Keep the sign-off state across a restart | Rejected | Decided as not needed |
+| **D4** | Refuse all transaction requests, including reversals and advices | **Chosen** | The ISO server resends them |
+| | Let reversals and advices through | Rejected | Not needed because the ISO server retries |
+| **D5** | Keep every unanswered STAN | **Chosen** | A late reply does not undo an approved session |
+| | Match only the last STAN | Rejected | A host that is always slower than the retry interval would never be approved |
+| | Accept replies without matching | Rejected | A late decline would sign the application off after retries had stopped, refusing every transaction |
+| **D6** | Track echo replies and sign on again after N failures | **Chosen** | An unresponsive session is detected and recovered |
+| | Alternative not documented, to be filled in at review | - | - |
+| **D7** | An own timer and the application's `0800` echo | **Chosen** | Same format as other network messages, and no dependency on the library's echo listener |
+| | Enable the library's built-in timer | Rejected | It is only installed together with the library's echo listener, with an `0804` heartbeat without DE70 |
+| | Use `network.time-out` as the idle timeout | Rejected | Waiting for a reply and a silent period differ, and the idle value must exceed `ECHO_INTERVAL` |
+| **D8** | New names without a fallback for the `*_SECONDS` variables | **Chosen** | An old value in seconds can never be read as milliseconds |
+| | Fall back to the old names | Rejected | A number of seconds would be read as milliseconds; a fallback is only safe for `TIME_OUT_SECOND`, which was already in milliseconds |
+| **D9** | Full gate after clearing every violation | **Chosen** | Any violation of a gate rule fails the build |
+| | Keep a baseline | Rejected | Used as a first stage; new violations of an already listed rule in the same class passed |
+| | Add `AvoidCatchingGenericException` to the gate | Rejected | Kept as a review signal only |
+| **D10** | One instance per ISO server | **Chosen** | The ISO server handles invalidating the old connection, and a sign-off precedes a rolling deployment |
+| | Several instances for one ISO server | Rejected | Not allowed |
+| **D11** | Remove `healthy` | **Chosen** | Its value depended on the order of events rather than on state; `connected` and `signOn` are enough |
+| | Make `UP`/`DOWN` follow the sign-on | Rejected | The application is an ISO8583 client: TCP can be connected before the sign-on starts |
 
 ---
 
@@ -98,104 +98,104 @@ Perbaikan pendukung tanpa pilihan desain: message dengan DE48 kosong atau bukan 
 
 ### Positive
 
-| # | Dampak positif | Keputusan terkait |
-|---|----------------|--------------------|
-| P1 | ISO server yang mati saat deploy tidak lagi merusak startup | D1 |
-| P2 | Sesi pulih sendiri setelah koneksi putus, penolakan sementara, atau echo yang gagal | D2, D6 |
-| P3 | Transaksi tidak diproses di luar sesi yang disetujui | D3, D4 |
-| P4 | Balasan terlambat atau dari koneksi lama tidak mengubah status sesi | D5 |
-| P5 | Koneksi hening tetap mendapat lalu lintas walaupun scheduled echo dimatikan | D7 |
-| P6 | Satu satuan untuk semua env waktu | D8 |
-| P7 | Kualitas kode dijaga otomatis oleh build | D9 |
+| # | Positive effect | Related decisions |
+|---|-----------------|-------------------|
+| P1 | An ISO server that is down during a deployment no longer breaks startup | D1 |
+| P2 | The session recovers by itself after a dropped connection, a temporary decline or failed echoes | D2, D6 |
+| P3 | Transactions are not processed outside an approved session | D3, D4 |
+| P4 | Late replies, or replies from an old connection, do not change the session state | D5 |
+| P5 | A silent connection still carries traffic when the scheduled echo is disabled | D7 |
+| P6 | One unit for all time variables | D8 |
+| P7 | The build guards code quality automatically | D9 |
 
 ### Negative
 
-| # | Dampak negatif | Keputusan terkait |
-|---|----------------|--------------------|
-| N1 | `/actuator/health` tetap `UP` saat Not Signed On maupun Signed Off karena status mengikuti koneksi TCP; sesi hanya terlihat di detail `signOn`, yang tidak membedakan keduanya | D1, D3, D4 |
-| N2 | Reversal dan advice ikut ditolak selama belum sign-on, sehingga penyelesaiannya menunggu retry dari ISO server | D4 |
-| N3 | Host yang tidak mengembalikan DE11 yang sama tidak akan pernah dianggap menyetujui sign-on | D5 |
-| N4 | Setelah restart, status sign-off hilang dan sign-on otomatis berjalan lagi | D3 |
-| N5 | Lima env lama diabaikan tanpa peringatan, dan kunci YAML lama tidak lagi dikenali | D8 |
-| N6 | Subclass yang meng-override `createRestSender` atau memakai `MTIs` tidak bisa dikompilasi | D9 |
-| N7 | Monitoring yang membaca detail `healthy` kehilangan field tersebut | D11 |
-| N8 | Tidak ada instance cadangan untuk satu ISO server | D10 |
-| N9 | Selama rolling deployment, transaksi dibalas DE39 `91` sejak pod lama Signed Off sampai pod baru Signed On | D3, D4, D10 |
+| # | Negative effect | Related decisions |
+|---|-----------------|-------------------|
+| N1 | `/actuator/health` stays `UP` while Not Signed On or Signed Off because the status follows the TCP connection; the session is only visible in the `signOn` detail, which does not tell the two apart | D1, D3, D4 |
+| N2 | Reversals and advices are also refused while not signed on, so completing them waits for the ISO server to retry | D4 |
+| N3 | A host that does not return the same DE11 is never considered to have approved the sign-on | D5 |
+| N4 | After a restart the sign-off state is lost and the automatic sign-on runs again | D3 |
+| N5 | Five old variables are ignored without a warning, and the old YAML keys are no longer recognised | D8 |
+| N6 | Subclasses that override `createRestSender` or use `MTIs` no longer compile | D9 |
+| N7 | Monitoring that reads the `healthy` detail loses that field | D11 |
+| N8 | There is no standby instance for an ISO server | D10 |
+| N9 | During a rolling deployment, transactions are answered with DE39 `91` from the old pod's sign-off until the new pod is Signed On | D3, D4, D10 |
 
-Sebagian penyelesaian D9 (memecah satu `catch` menjadi dua dan satu suppress) hanya memenuhi aturan PMD tanpa mengubah perilaku.
+Part of the work for D9 (splitting one `catch` into two, and one suppression) only satisfies PMD rules without changing behaviour.
 
-Untuk N1 sudah dipertimbangkan status `DOWN` saat belum sign-on (instance berisiko dikeluarkan load balancer atau di-restart liveness probe) dan health group terpisah untuk sesi ISO. Perilaku saat ini diputuskan tetap.
+For N1, both a `DOWN` status while not signed on (the instance risks removal by the load balancer or a restart by the liveness probe) and a separate health group for the ISO session were considered. It was decided to keep the current behaviour.
 
-### Risks yang diterima sadar
+### Knowingly accepted risks
 
-| Risiko | Alasan diterima |
-|--------|-----------------|
-| `GET /internal-api/network/sign-off` tanpa autentikasi dapat menghentikan semua transaksi | Diatur lewat SOP untuk saat ini |
-| Selama rolling deployment, pod lama yang Signed Off masih memegang TCP dan akan reconnect jika diputus | Server diasumsikan baru memindahkan koneksi saat pod baru Signed On, sedangkan pod yang Signed Off tidak mengirim sign-on |
-| Balasan echo idle tidak dilacak, sehingga tanpa scheduled echo kegagalan sesi tidak terdeteksi | Pelacakan kegagalan ditangani scheduled echo yang aktif secara default |
-| Echo idle tetap terkirim saat sign-off manual | Message `08xx` memang tidak ditahan oleh sign-off |
+| Risk | Reason for accepting |
+|------|----------------------|
+| `GET /internal-api/network/sign-off` has no authentication and can stop all transactions | Governed by an SOP for now |
+| During a rolling deployment the Signed Off pod still holds TCP and reconnects if dropped | The server is assumed to move the connection only when the new pod is Signed On, and a Signed Off pod sends no sign-on |
+| Replies to idle echoes are not tracked, so without the scheduled echo a failed session is not detected | Failure tracking is handled by the scheduled echo, which is enabled by default |
+| Idle echoes are still sent during a manual sign-off | `08xx` messages are deliberately not held back by a sign-off |
 
-### Perubahan konfigurasi dan skema
+### Configuration and schema changes
 
-| Item | Nilai | Catatan |
-|------|-------|---------|
-| `AUTO_SIGN_ON_ENABLED` | `true` | Baru |
-| `SIGN_ON_RETRY_INTERVAL` | `15000` | Baru, harus di atas 0 |
-| `ECHO_MAX_FAILURE` | `3` | Baru, harus di atas 0 |
-| `NETWORK_IDLE_TIMEOUT` | `60000` | Baru, harus di atas 0 |
-| `NETWORK_TIME_OUT` | `15000` | Pengganti `TIME_OUT_SECOND`, nama lama masih dibaca |
-| `ASYNC_KEEP_ALIVE` | `30000` | Pengganti `ASYNC_KEEP_ALIVE_SECONDS` |
-| `TRANSACTION_KEEP_ALIVE` | `60000` | Pengganti `TRANSACTION_KEEP_ALIVE_SECONDS` |
-| `TRANSACTION_RESPONSE_KEEP_ALIVE` | `60000` | Pengganti `TRANSACTION_RESPONSE_KEEP_ALIVE_SECONDS` |
-| `CONTEXT_CACHE_TTL` | `60000` | Pengganti `CONTEXT_CACHE_TTL_SECONDS` |
-| `ADDITIONAL_CONTEXT_CACHE_TTL` | `60000` | Pengganti `ADDITIONAL_CONTEXT_CACHE_TTL_SECONDS` |
-| `keep-alive-millis`, `expire-after-write-millis` | - | Kunci YAML pengganti versi `-seconds` |
+| Item | Value | Note |
+|------|-------|------|
+| `AUTO_SIGN_ON_ENABLED` | `true` | New |
+| `SIGN_ON_RETRY_INTERVAL` | `15000` | New, must be above 0 |
+| `ECHO_MAX_FAILURE` | `3` | New, must be above 0 |
+| `NETWORK_IDLE_TIMEOUT` | `60000` | New, must be above 0 |
+| `NETWORK_TIME_OUT` | `15000` | Replaces `TIME_OUT_SECOND`, the old name is still read |
+| `ASYNC_KEEP_ALIVE` | `30000` | Replaces `ASYNC_KEEP_ALIVE_SECONDS` |
+| `TRANSACTION_KEEP_ALIVE` | `60000` | Replaces `TRANSACTION_KEEP_ALIVE_SECONDS` |
+| `TRANSACTION_RESPONSE_KEEP_ALIVE` | `60000` | Replaces `TRANSACTION_RESPONSE_KEEP_ALIVE_SECONDS` |
+| `CONTEXT_CACHE_TTL` | `60000` | Replaces `CONTEXT_CACHE_TTL_SECONDS` |
+| `ADDITIONAL_CONTEXT_CACHE_TTL` | `60000` | Replaces `ADDITIONAL_CONTEXT_CACHE_TTL_SECONDS` |
+| `keep-alive-millis`, `expire-after-write-millis` | - | YAML keys replacing the `-seconds` versions |
 
-### Alur rolling deployment
+### Rolling deployment flow
 
-| Langkah | Kejadian | Status pod lama | Status pod baru |
-|---------|----------|-----------------|-----------------|
-| 1 | Server mengirim sign-off ke pod lama | Signed Off, TCP masih dipegang | belum ada |
-| 2 | Pod baru dinyalakan sampai sign-on disetujui; server memindahkan koneksi ke pod baru | Signed Off | Signed On |
-| 3 | Pod lama dimatikan | mati | Signed On |
+| Step | Event | Old pod state | New pod state |
+|------|-------|---------------|---------------|
+| 1 | The server sends a sign-off to the old pod | Signed Off, still holding TCP | not started |
+| 2 | The new pod is started until its sign-on is approved; the server moves the connection to it | Signed Off | Signed On |
+| 3 | The old pod is stopped | stopped | Signed On |
 
-Jika pod baru gagal Signed On, pod lama tetap Signed Off sampai ada sign-on manual atau dari server.
+If the new pod fails to become Signed On, the old pod stays Signed Off until a manual sign-on or one from the server.
 
-### Tindakan sebelum deploy
+### Actions before deployment
 
-| # | Tindakan | Pemilik | Alasan |
-|---|----------|---------|--------|
-| 1 | Ganti nama dan satuan lima env `*_SECONDS` di semua environment | Ops | Nilai lama diabaikan dan default dipakai |
-| 2 | Perbarui kunci YAML milik sendiri ke versi `-millis` | Dev | Kunci lama membuat cache tanpa TTL dan keep-alive 0 |
-| 3 | Periksa turunan project yang meng-override `createRestSender` atau memakai `MTIs` | Dev | Breaking change saat kompilasi |
-| 4 | Pasang alarm pada detail `signOn` dari `/actuator/health` | Ops | Status `UP` tidak menandakan transaksi diterima |
-| 5 | Tetapkan SOP pemakaian `/internal-api/network/**` | Ops | Endpoint sign-off belum berautentikasi |
-| 6 | Ikuti alur rolling deployment di bawah, dengan satu pod aktif di luar masa pergantian | Ops | D10 |
-| 7 | Hapus pemakaian detail `healthy` pada monitoring | Ops | D11 |
+| # | Action | Owner | Reason |
+|---|--------|-------|--------|
+| 1 | Rename the five `*_SECONDS` variables and convert their values in every environment | Ops | Old values are ignored and defaults apply |
+| 2 | Update any own YAML keys to the `-millis` versions | Dev | Old keys leave caches without a TTL and a keep-alive of 0 |
+| 3 | Check derived projects that override `createRestSender` or use `MTIs` | Dev | Compile-time breaking change |
+| 4 | Alert on the `signOn` detail of `/actuator/health` | Ops | An `UP` status does not mean transactions are accepted |
+| 5 | Define an SOP for the use of `/internal-api/network/**` | Ops | The sign-off endpoint is not authenticated yet |
+| 6 | Follow the rolling deployment flow above, with one active pod outside the switch window | Ops | D10 |
+| 7 | Remove any use of the `healthy` detail from monitoring | Ops | D11 |
 
 ---
 
 ## Review Date
 
-| Item | Isi |
-|------|-----|
-| **Tinjau ulang** | 2027-03-05 (usulan) |
-| **Pemicu tinjau lebih awal** | Lonjakan DE39 `91`; log `sign on declined` atau `ignoring sign on response` berulang; transaksi gagal sementara health `UP`; host mengeluhkan echo saat sign-off |
-| **Pertanyaan terbuka** | Apakah host memang baru memindahkan koneksi saat pod baru Signed On, bukan saat TCP baru terbuka? Bolehkah echo idle dikirim saat sign-off? Kapan endpoint internal diberi autentikasi? |
+| Item | Value |
+|------|-------|
+| **Review on** | 2027-03-05 (proposed) |
+| **Triggers for an earlier review** | A spike of DE39 `91`; repeated `sign on declined` or `ignoring sign on response` logs; failing transactions while health is `UP`; the host complaining about echoes during a sign-off |
+| **Open questions** | Does the host really move the connection only when the new pod is Signed On, rather than when its TCP connection opens? May idle echoes be sent during a sign-off? When will the internal endpoints get authentication? |
 
-Di luar keputusan ini masih terbuka: kegagalan memuat konfigurasi saat startup hanya dicatat di log (`SystemPropertiesServiceImpl`), dan entri `retryable-exceptions` yang salah format dilewati tanpa peringatan (`RetryConfiguration`).
+Still open outside these decisions: a failure to load configuration at startup is only logged (`SystemPropertiesServiceImpl`), and a malformed `retryable-exceptions` entry is skipped without a warning (`RetryConfiguration`).
 
 ---
 
-## Referensi
+## References
 
-| Dokumen | Path |
-|---------|------|
-| Panduan developer | `docs/DEVELOPER_GUIDE.md` |
+| Document | Path |
+|----------|------|
+| Developer guide | `docs/DEVELOPER_GUIDE.md` |
 | Environment variables | `docs/ENVIRONMENT_VARIABLES.md` |
 | API reference | `docs/API_REFERENCE.md` |
-| Diagram sesi jaringan | `.diagram/sotres_network.puml` |
-| PMD ruleset gate | `config/pmd/ruleset-gate.xml` |
-| PMD ruleset report | `config/pmd/ruleset-report.xml` |
+| Network session diagram | `.diagram/sotres_network.puml` |
+| PMD gate ruleset | `config/pmd/ruleset-gate.xml` |
+| PMD report ruleset | `config/pmd/ruleset-report.xml` |
 
-Verifikasi: `mvn clean verify` pada 2026-12-05 menjalankan 621 test tanpa kegagalan, dengan coverage dan PMD gate terpenuhi.
+Verification: `mvn clean verify` on 2026-12-05 ran 621 tests without failures, with the coverage and PMD gates met.

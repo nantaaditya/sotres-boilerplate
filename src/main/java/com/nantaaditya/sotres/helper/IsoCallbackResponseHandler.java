@@ -11,7 +11,9 @@ import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.SimpleChannelInboundHandler;
 import io.netty.util.AttributeKey;
 import java.util.List;
+import java.util.Map;
 import lombok.extern.log4j.Log4j2;
+import org.slf4j.MDC;
 
 @Log4j2
 public class IsoCallbackResponseHandler
@@ -35,6 +37,8 @@ public class IsoCallbackResponseHandler
 
   @Override
   protected void channelRead0(ChannelHandlerContext ctx, IsoMessage msg) {
+    // this thread is the event loop: whatever is put in its MDC outlives the message
+    Map<String, String> callerMdc = MDC.getCopyOfContextMap();
     String selector = IsoFieldHelper.createSelector(msg);
     Span span = tracerHelper.getTracer().nextSpan().name(CALLBACK_NAME).start();
     try (Tracer.SpanInScope _ = tracerHelper.getTracer().withSpan(span)) {
@@ -58,6 +62,7 @@ public class IsoCallbackResponseHandler
       ctx.fireChannelRead(msg);
     } finally {
       span.end();
+      TracerHelper.restoreMdc(callerMdc);
     }
   }
 }

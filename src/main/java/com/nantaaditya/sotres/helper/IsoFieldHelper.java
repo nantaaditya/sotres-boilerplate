@@ -100,7 +100,7 @@ public class IsoFieldHelper {
       return null;
     }
 
-    String productIndicator = unpackTLV(de48, 2, 2)
+    String productIndicator = selectorData(de48)
         .getOrDefault("PI", "NA"); // product indicator
     String processingCode = Optional.ofNullable(getField(request, 3)) // processing code
         .map(result -> substring(result, 0, 2))
@@ -117,6 +117,12 @@ public class IsoFieldHelper {
         .append("-")
         .append(getField(request, 7)) // Date
         .toString();
+  }
+
+  /** Every transaction carries a product indicator in DE48; network messages do not. */
+  public static boolean hasProductIndicator(IsoMessage isoMessage) {
+    String de48 = getField(isoMessage, 48);
+    return de48 != null && StringUtils.isNotBlank(selectorData(de48).get("PI"));
   }
 
   public static String createSelector(IsoMessage isoMessage) {

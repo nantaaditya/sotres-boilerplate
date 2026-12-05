@@ -15,6 +15,7 @@ public enum ConfigGroup {
   CURRENCY_FRACTIONS("currency", "fractions"),
   PATH_MAPPING("endpoint_path", "mapping"),
   RESPONSE_MAPPING("response", "incoming_outgoing_mapping"),
+  SILENT_RESPONSE_CODE("response", "silent_codes"),
   REGISTRY_RESPONSE_SELECTOR("registry", "response_selector"),
   REGISTRY_CALLBACK_SELECTOR("registry", "callback_selector");
 

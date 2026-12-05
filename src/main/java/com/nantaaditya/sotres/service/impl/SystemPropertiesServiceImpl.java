@@ -53,7 +53,7 @@ public class SystemPropertiesServiceImpl implements SystemPropertiesService {
   @Override
   public void reload(ConfigGroup key) {
     try {
-      systemPropertiesRepository.findByGroupId(key.getGroup()).forEach(this::loadSystemProperties);
+      replaceGroup(key.getGroup(), systemPropertiesRepository.findByGroupId(key.getGroup()));
     } catch (Exception e) {
       log.error(AppLogMessage.message("#CONFIGURATION - error while loading properties key {}", key.getGroup()).error(e));
     }
@@ -88,6 +88,17 @@ public class SystemPropertiesServiceImpl implements SystemPropertiesService {
     SystemProperties result = systemPropertiesRepository.save(entity);
     jsltTransformationHelper.evictExpression(group, selector);
     return result;
+  }
+
+  // swapped in whole, so a deleted row disappears and a reader never sees a half-loaded group
+  private void replaceGroup(String groupId, List<SystemProperties> rows) {
+    for (ConfigGroup group : ConfigGroup.values()) {
+      if (group.getGroup().equals(groupId)) {
+        Map<String, String> loaded = new ConcurrentHashMap<>();
+        rows.forEach(sp -> loaded.put(sp.getPropertyId(), sp.getPropertyValue()));
+        propertyCollectionMap.put(group, loaded);
+      }
+    }
   }
 
   private void loadSystemProperties(SystemProperties sp) {

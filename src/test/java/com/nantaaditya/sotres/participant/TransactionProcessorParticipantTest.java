@@ -52,6 +52,7 @@ import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.Semaphore;
+import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.api.AfterEach;
@@ -325,6 +326,59 @@ class TransactionProcessorParticipantTest {
   }
 
   @Nested
+  @DisplayName("onMessage — incomplete transaction request")
+  class IncompleteRequest {
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"      ", "12A000"})
+    @DisplayName("a missing or non-numeric DE4 is answered with 30 and goes no further")
+    @SuppressWarnings("unchecked")
+    void badAmount_isRejected(String de4) {
+      when(msg.getType()).thenReturn(0x200);
+      IsoValue<Object> amount = de4 == null ? null : isoValue(de4);
+      lenient().when(msg.getField(4)).thenReturn(amount);
+
+      assertRejectedAsFormatError();
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"not-tlv", "XX02AB", "PI00"})
+    @DisplayName("a DE48 without a product indicator is answered with 30 and goes no further")
+    @SuppressWarnings("unchecked")
+    void missingProductIndicator_isRejected(String de48) {
+      when(msg.getType()).thenReturn(0x200);
+      IsoValue<Object> additionalData = de48 == null ? null : isoValue(de48);
+      lenient().when(msg.getField(48)).thenReturn(additionalData);
+
+      assertRejectedAsFormatError();
+    }
+
+    @Test
+    @DisplayName("a reply is never answered, however incomplete")
+    @SuppressWarnings("unchecked")
+    void incompleteReply_isNotRejected() {
+      when(msg.getType()).thenReturn(0x210);
+      lenient().when(msg.getField(4)).thenReturn(null);
+
+      participant.onMessage(ctx, msg);
+
+      verify(isoResponseSender, never())
+          .sendResponseWithObservation(any(ParticipantContext.class), eq("30"), isNull());
+    }
+
+    private void assertRejectedAsFormatError() {
+      boolean result = participant.onMessage(ctx, msg);
+
+      assertThat(result).isFalse();
+      verify(isoResponseSender)
+          .sendResponseWithObservation(any(ParticipantContext.class), eq("30"), isNull());
+      verify(senderProtocolStrategy, never()).send(any(), any(), any());
+    }
+  }
+
+  @Nested
   @DisplayName("onMessage — no matching transaction handler")
   class NoMatchingHandler {
 
@@ -466,6 +520,23 @@ class TransactionProcessorParticipantTest {
           any(ParticipantContext.class), eq("96"), any(RejectedExecutionException.class));
       verify(routableHandler, never()).execute(any());
       verify(senderProtocolStrategy, never()).send(any(), any(), any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0x210, 0x410, 0x430})
+    @DisplayName("a rejected reply is dropped, nobody waits for an answer to it")
+    @SuppressWarnings("unchecked")
+    void onMessage_executorRejectsReply_writesNothing(int mti) {
+      when(msg.getType()).thenReturn(mti);
+      Executor rejectingExecutor = mock(Executor.class);
+      doThrow(new RejectedExecutionException("pool saturated"))
+          .when(rejectingExecutor).execute(any());
+      TransactionProcessorParticipant p =
+          buildParticipant(List.of(routableHandler), new Semaphore(1), rejectingExecutor);
+
+      p.onMessage(ctx, msg);
+
+      verify(isoResponseSender, never()).sendResponseWithObservation(any(), any(), any());
     }
 
     @Test
