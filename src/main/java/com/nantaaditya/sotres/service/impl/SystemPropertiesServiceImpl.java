@@ -25,7 +25,7 @@ public class SystemPropertiesServiceImpl implements SystemPropertiesService {
   private final JsltTransformationHelper jsltTransformationHelper;
 
   // [ConfigGroup: [propertyId: propertyValue]]
-  private final Map<ConfigGroup, Map<String, String>> PROPERTY_COLLECTION_MAP = new ConcurrentHashMap<>();
+  private final Map<ConfigGroup, Map<String, String>> propertyCollectionMap = new ConcurrentHashMap<>();
 
   /**
    * Warm the in-memory routing cache once the context is up — never from the constructor, so a
@@ -42,12 +42,12 @@ public class SystemPropertiesServiceImpl implements SystemPropertiesService {
 
   @Override
   public Map<String, String> getProperty(ConfigGroup key) {
-    return PROPERTY_COLLECTION_MAP.getOrDefault(key, Map.of());
+    return propertyCollectionMap.getOrDefault(key, Map.of());
   }
 
   @Override
   public String getProperty(ConfigGroup key, String propertyId) {
-    return PROPERTY_COLLECTION_MAP.getOrDefault(key, Map.of()).get(propertyId);
+    return propertyCollectionMap.getOrDefault(key, Map.of()).get(propertyId);
   }
 
   @Override
@@ -93,7 +93,7 @@ public class SystemPropertiesServiceImpl implements SystemPropertiesService {
   private void loadSystemProperties(SystemProperties sp) {
     for (ConfigGroup group : ConfigGroup.values()) {
       if (group.getGroup().equals(sp.getGroupId())) {
-        PROPERTY_COLLECTION_MAP
+        propertyCollectionMap
           .computeIfAbsent(group, k -> new ConcurrentHashMap<>())
           .put(sp.getPropertyId(), sp.getPropertyValue());
       }

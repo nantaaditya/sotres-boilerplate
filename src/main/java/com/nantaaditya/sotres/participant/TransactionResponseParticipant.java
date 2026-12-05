@@ -97,7 +97,7 @@ public class TransactionResponseParticipant
   @Override
   public boolean applies(@NotNull IsoMessage isoMessage) {
     RequestContext requestContext = RequestContextHelper.create(isoMessage, systemPropertiesService, null);
-    return !MTIs.contains(isoMessage.getType()) && isResponseRegistryEnabled(requestContext);
+    return !MTIS.contains(isoMessage.getType()) && isResponseRegistryEnabled(requestContext);
   }
 
   @Override

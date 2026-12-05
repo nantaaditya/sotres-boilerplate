@@ -118,7 +118,7 @@ public class TransactionProcessorParticipant
 
   @Override
   public boolean applies(@NotNull IsoMessage isoMessage) {
-    return !MTIs.contains(isoMessage.getType());
+    return !MTIS.contains(isoMessage.getType());
   }
 
   @Override
