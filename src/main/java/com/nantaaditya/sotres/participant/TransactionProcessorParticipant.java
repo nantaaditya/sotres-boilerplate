@@ -1,6 +1,7 @@
 package com.nantaaditya.sotres.participant;
 
 import com.github.kpavlov.jreactive8583.IsoMessageListener;
+import com.nantaaditya.sotres.helper.HealthCheckHelper;
 import com.nantaaditya.sotres.helper.IsoFieldHelper;
 import com.nantaaditya.sotres.helper.IsoMessageLoggerHelper;
 import com.nantaaditya.sotres.helper.IsoObservationContext;
@@ -79,6 +80,7 @@ public class TransactionProcessorParticipant
   private final long inFlightAcquireTimeoutMs;
   private final IsoMessageProperties isoMessageProperties;
   private final ClientProperties clientProperties;
+  private final HealthCheckHelper healthCheckHelper;
 
   public TransactionProcessorParticipant(SystemPropertiesService systemPropertiesService,
       List<AbstractTransactionHandler> transactionHandlers,
@@ -88,7 +90,8 @@ public class TransactionProcessorParticipant
       ParticipantConfigurationProperties participantConfigurationProperties,
       IsoMessageProperties isoMessageProperties, ClientProperties clientProperties,
       @Lazy @Qualifier(ISO_TRANSACTION_EXECUTOR) Executor isoTransactionExecutor,
-      @Qualifier(ISO_TRANSACTION_BULKHEAD) Semaphore inFlightBulkhead) {
+      @Qualifier(ISO_TRANSACTION_BULKHEAD) Semaphore inFlightBulkhead,
+      HealthCheckHelper healthCheckHelper) {
 
     this.systemPropertiesService = systemPropertiesService;
     this.transactionHandlers = transactionHandlers;
@@ -101,6 +104,7 @@ public class TransactionProcessorParticipant
     this.clientProperties = clientProperties;
     this.isoTransactionExecutor = isoTransactionExecutor;
     this.inFlightBulkhead = inFlightBulkhead;
+    this.healthCheckHelper = healthCheckHelper;
 
     this.inFlightAcquireTimeoutMs = participantConfigurationProperties.getPool(ManagerConstant.TRANSACTION)
         .flightQueueTimeOut();
@@ -143,6 +147,11 @@ public class TransactionProcessorParticipant
         return true;
       }
 
+      if (isBlockedWhileSignedOff(isoMessage)) {
+        rejectWhileSignedOff(ctx, isoMessage, requestContext, observation, span);
+        return false;
+      }
+
       ObservationHelper.createTransactionContext(observation, requestContext.getRrn(), requestContext.getIsoFeatureConstant());
       isoResponseSender.publishIsoEvent(observation, isoMessage, IsoResponseSender.ISO_REQUEST_EVENT, IsoMessageLoggerHelper.INCOMING_ISO);
 
@@ -161,6 +170,25 @@ public class TransactionProcessorParticipant
     }
 
     return false;
+  }
+
+  // responses still pass: what we sent before signing off may already have been processed
+  private boolean isBlockedWhileSignedOff(IsoMessage isoMessage) {
+    return !healthCheckHelper.isSignedOn() && IsoFieldHelper.isMTIRequest(isoMessage.getType());
+  }
+
+  private void rejectWhileSignedOff(ChannelHandlerContext ctx, IsoMessage isoMessage,
+      RequestContext requestContext, Observation observation, Span span) {
+
+    log.warn(AppLogMessage.message("#Transaction - not signed on, rejecting RRN {}",
+        IsoFieldHelper.getField(isoMessage, 37)));
+    isoMessageLoggerHelper.logIsoMessage(isoMessage, IsoMessageLoggerHelper.INCOMING_ISO);
+    ParticipantContext participantContext = new ParticipantContext();
+    participantContext.onUpdate(ctx, isoMessage, null, requestContext, observation);
+    isoResponseSender.sendResponseWithObservation(
+        participantContext, IsoResponseCode.LINK_DOWN.getCode(), null);
+    observation.stop();
+    span.end();
   }
 
   private void handleTransaction(ChannelHandlerContext ctx, IsoMessage isoMessage,

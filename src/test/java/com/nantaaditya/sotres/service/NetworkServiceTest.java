@@ -13,6 +13,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.nantaaditya.sotres.helper.SignOnManager;
 import com.nantaaditya.sotres.helper.EnhancedIsoClient;
 import com.nantaaditya.sotres.helper.HealthCheckHelper;
 import com.nantaaditya.sotres.helper.IsoFieldHelper;
@@ -46,6 +47,9 @@ class NetworkServiceTest {
   @Mock
   private IsoMessageLoggerHelper isoMessageLoggerHelper;
 
+  @Mock
+  private SignOnManager signOnManager;
+
   private final HealthCheckHelper healthCheckHelper = new HealthCheckHelper();
   private final MessageFactoryHelper messageFactoryHelper = new MessageFactoryHelper(PackagerConstant.DEFAULT);
 
@@ -58,10 +62,10 @@ class NetworkServiceTest {
 
   private NetworkService buildService(boolean scheduledEchoEnabled, int echoInterval) {
     IsoMessageNetworkConfiguration network =
-        new IsoMessageNetworkConfiguration(60000, (int) TIME_OUT_MS, scheduledEchoEnabled, echoInterval, false);
+        new IsoMessageNetworkConfiguration(60000, (int) TIME_OUT_MS, scheduledEchoEnabled, echoInterval, false, 60_000);
     IsoMessageProperties properties = new IsoMessageProperties(OutgoingProtocol.REST, null, null, network);
     return new NetworkService(enhancedIsoClient, messageFactoryHelper, healthCheckHelper, properties,
-        isoMessageLoggerHelper);
+        isoMessageLoggerHelper, signOnManager);
   }
 
   @Nested
@@ -125,27 +129,22 @@ class NetworkServiceTest {
   class SignOnOff {
 
     @Test
-    @DisplayName("sendSignOn(): connected -> sends a 0800/DE70=001 logon message")
-    void signOn_whenConnected_sendsLogonMessage() throws InterruptedException {
-      when(enhancedIsoClient.isConnected()).thenReturn(true);
-
+    @DisplayName("sendSignOn(): hands over to the sign on manager")
+    void signOn_isDelegated() {
       service.sendSignOn();
 
-      ArgumentCaptor<IsoMessage> captor = ArgumentCaptor.forClass(IsoMessage.class);
-      verify(isoMessageLoggerHelper).logIsoMessage(captor.capture(), anyString());
-      assertThat(IsoFieldHelper.getField(captor.getValue(), 70)).isEqualTo("001");
-      assertThat(captor.getValue().hasField(48)).as("DE48 network management data present").isTrue();
-      verify(enhancedIsoClient).send(any(IsoMessage.class), eq(TIME_OUT_MS), eq(TimeUnit.MILLISECONDS));
+      verify(signOnManager).requestSignOn();
+      verifyNoInteractions(enhancedIsoClient);
     }
 
     @Test
-    @DisplayName("sendSignOn(): not connected -> does nothing")
-    void signOn_whenNotConnected_doesNothing() throws InterruptedException {
+    @DisplayName("sendSignOff(): signs off locally even without a connection")
+    void signOff_whenNotConnected_stillSignsOff() throws InterruptedException {
       when(enhancedIsoClient.isConnected()).thenReturn(false);
 
-      service.sendSignOn();
+      service.sendSignOff();
 
-      verifyNoInteractions(isoMessageLoggerHelper);
+      verify(signOnManager).signOff();
       verify(enhancedIsoClient, never()).send(any(), anyLong(), any());
     }
 
@@ -169,7 +168,7 @@ class NetworkServiceTest {
       doThrow(new InterruptedException("boom")).when(enhancedIsoClient)
           .send(any(IsoMessage.class), anyLong(), any());
 
-      service.sendSignOn();
+      service.sendSignOff();
 
       assertThat(Thread.interrupted()).as("interrupt flag restored").isTrue();
     }

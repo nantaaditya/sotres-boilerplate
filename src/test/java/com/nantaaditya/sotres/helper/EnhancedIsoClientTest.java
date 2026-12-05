@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -108,6 +109,12 @@ class EnhancedIsoClientTest {
     }
   }
 
+  private static HealthCheckHelper signedOn() {
+    HealthCheckHelper healthCheckHelper = new HealthCheckHelper();
+    healthCheckHelper.setIsSignedOn(true);
+    return healthCheckHelper;
+  }
+
   private static ConnectionMonitor connectionMonitor() {
     ConnectionMonitor monitor = mock(ConnectionMonitor.class);
     lenient().when(monitor.createHandler()).thenReturn(new ChannelDuplexHandler());
@@ -128,7 +135,8 @@ class EnhancedIsoClientTest {
         participantConfigurationProperties,
         clientProperties,
         observationRegistry,
-        connectionMonitor()
+        connectionMonitor(),
+        signedOn()
     ));
   }
 
@@ -288,6 +296,31 @@ class EnhancedIsoClientTest {
   }
 
   @Nested
+  @DisplayName("not signed on")
+  class NotSignedOn {
+
+    @Test
+    @DisplayName("transactions are rejected before anything is registered or written")
+    void sendAndSendWithCallback_areRejected() {
+      TestClient client = new TestClient(new IsoClientConfigurationRequest(
+          new InetSocketAddress("localhost", 5000),
+          ClientConfiguration.newBuilder().build(),
+          messageFactory, correlationRegistry, isoResponseSender, isoMessageLoggerHelper,
+          systemPropertiesService, tracerHelper, participantConfigurationProperties, clientProperties,
+          observationRegistry, mock(ConnectionMonitor.class), new HealthCheckHelper()));
+      when(channel.isWritable()).thenReturn(true);
+      client.useChannel(channel);
+
+      assertThatThrownBy(() -> client.send(request, Duration.ofSeconds(1)))
+          .isInstanceOf(IllegalStateException.class).hasMessage("not signed on");
+      assertThatThrownBy(() -> client.sendWithCallback(request))
+          .isInstanceOf(IllegalStateException.class).hasMessage("not signed on");
+      verify(correlationRegistry, never()).register(any());
+      verify(channel, never()).writeAndFlush(any());
+    }
+  }
+
+  @Nested
   @DisplayName("RESPONSE-mode response delivery (real CorrelationRegistry)")
   class ResponseDelivery {
 
@@ -298,7 +331,7 @@ class EnhancedIsoClientTest {
           ClientConfiguration.newBuilder().build(),
           messageFactory, registry, isoResponseSender, isoMessageLoggerHelper,
           systemPropertiesService, tracerHelper, participantConfigurationProperties, clientProperties,
-          observationRegistry, mock(ConnectionMonitor.class)));
+          observationRegistry, mock(ConnectionMonitor.class), signedOn()));
       when(channel.isWritable()).thenReturn(true);
       lenient().when(channel.writeAndFlush(any())).thenReturn(channelFuture);
       c.useChannel(channel);
@@ -379,7 +412,7 @@ class EnhancedIsoClientTest {
           ClientConfiguration.newBuilder().build(),
           messageFactory, registry, isoResponseSender, isoMessageLoggerHelper,
           systemPropertiesService, tracerHelper, participantConfigurationProperties, clientProperties,
-          observationRegistry, mock(ConnectionMonitor.class)));
+          observationRegistry, mock(ConnectionMonitor.class), signedOn()));
       when(channel.isWritable()).thenReturn(true);
       when(channel.writeAndFlush(any())).thenReturn(channelFuture);
       lenient().when(channelFuture.sync()).thenReturn(channelFuture);
@@ -410,7 +443,7 @@ class EnhancedIsoClientTest {
           ClientConfiguration.newBuilder().build(),
           messageFactory, registry, isoResponseSender, isoMessageLoggerHelper,
           systemPropertiesService, tracerHelper, participantConfigurationProperties, clientProperties,
-          testObservationRegistry, mock(ConnectionMonitor.class)));
+          testObservationRegistry, mock(ConnectionMonitor.class), signedOn()));
       when(channel.isWritable()).thenReturn(true);
       lenient().when(channel.writeAndFlush(any())).thenReturn(channelFuture);
       c.useChannel(channel);
@@ -505,7 +538,7 @@ class EnhancedIsoClientTest {
           ClientConfiguration.newBuilder().build(),
           messageFactory, correlation, isoResponseSender, isoMessageLoggerHelper,
           systemPropertiesService, tracerHelper, participantConfigurationProperties, clientProperties,
-          sharedRegistry, mock(ConnectionMonitor.class)));
+          sharedRegistry, mock(ConnectionMonitor.class), signedOn()));
       when(channel.isWritable()).thenReturn(true);
       when(channel.writeAndFlush(any())).thenReturn(channelFuture);
       when(channelFuture.sync()).thenReturn(channelFuture);

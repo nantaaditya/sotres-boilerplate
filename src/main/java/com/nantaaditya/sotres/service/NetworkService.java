@@ -5,6 +5,7 @@ import com.nantaaditya.sotres.helper.HealthCheckHelper;
 import com.nantaaditya.sotres.helper.IsoMessageLoggerHelper;
 import com.nantaaditya.sotres.helper.MessageFactoryHelper;
 import com.nantaaditya.sotres.helper.NetworkMessageHelper;
+import com.nantaaditya.sotres.helper.SignOnManager;
 import com.nantaaditya.sotres.model.constant.NetworkInformationCode;
 import com.nantaaditya.sotres.model.logger.AppLogMessage;
 import com.nantaaditya.sotres.properties.IsoMessageProperties;
@@ -23,6 +24,7 @@ public class NetworkService {
 
   private final EnhancedIsoClient enhancedIsoClient;
   private final HealthCheckHelper healthCheckHelper;
+  private final SignOnManager signOnManager;
   private final MessageFactoryHelper messageFactoryHelper;
   private final IsoMessageLoggerHelper isoMessageLoggerHelper;
   private final IsoMessageProperties isoMessageProperties;
@@ -30,10 +32,11 @@ public class NetworkService {
 
   public NetworkService(EnhancedIsoClient enhancedIsoClient, MessageFactoryHelper messageFactoryHelper,
       HealthCheckHelper healthCheckHelper, IsoMessageProperties isoMessageProperties,
-      IsoMessageLoggerHelper isoMessageLoggerHelper) {
+      IsoMessageLoggerHelper isoMessageLoggerHelper, SignOnManager signOnManager) {
 
     this.enhancedIsoClient = enhancedIsoClient;
     this.healthCheckHelper = healthCheckHelper;
+    this.signOnManager = signOnManager;
     this.isoMessageProperties = isoMessageProperties;
     this.messageFactoryHelper = messageFactoryHelper;
     this.isoMessageLoggerHelper = isoMessageLoggerHelper;
@@ -57,11 +60,13 @@ public class NetworkService {
 
   @Async
   public void sendSignOn() {
-    sendMessage(NetworkInformationCode.LOGON, "log on");
+    signOnManager.requestSignOn();
   }
 
   @Async
   public void sendSignOff() {
+    // first: the sign off holds even if the host never answers, or cannot be reached
+    signOnManager.signOff();
     sendMessage(NetworkInformationCode.LOGOFF, "log off");
   }
 

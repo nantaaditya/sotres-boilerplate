@@ -112,7 +112,8 @@ Before deploying to production, verify:
 | `TIME_OUT_SECOND`                   | ISO8583 request/response timeout (ms)           | Long (ms) | `15000`     | No       |             |               |                     | Tune per upstream response latency                 |
 | `SCHEDULED_ECHO_ENABLED`            | Send periodic echo/heartbeat to upstream        | Boolean   | `true`      | No       |             |               |                     | Keeps connection alive and detects failures        |
 | `ECHO_INTERVAL`                     | Heartbeat interval (ms)                         | Long (ms) | `30000`     | No       |             |               |                     | Default 30 seconds; increase if upstream complains |
-| `AUTO_SIGN_ON_ENABLED`              | Send sign-on after every (re)connect            | Boolean   | `true`      | No       |             |               |                     | Disable if the upstream initiates sign-on          |
+| `AUTO_SIGN_ON_ENABLED`              | Send sign-on after every (re)connect            | Boolean   | `true`      | No       |             |               |                     | Disabled: no transactions until someone signs on   |
+| `SIGN_ON_RETRY_INTERVAL`            | Resend sign-on until approved (ms)              | Long (ms) | `15000`     | No       |             |               |                     | Must be above 0                                    |
 
 ---
 

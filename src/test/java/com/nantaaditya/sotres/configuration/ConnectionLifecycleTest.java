@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.Mockito.mock;
 
+import com.nantaaditya.sotres.helper.SignOnManager;
 import com.nantaaditya.sotres.e2e.support.FakeIsoHost;
 import com.nantaaditya.sotres.helper.ConnectionMonitor;
 import com.nantaaditya.sotres.helper.CorrelationRegistry;
@@ -123,7 +124,7 @@ class ConnectionLifecycleTest {
         null,
         new IsoMessageLogConfiguration(false, true, false),
         new IsoMessageConnectionConfiguration("127.0.0.1", host.getPort(), 1, "000000"),
-        new IsoMessageNetworkConfiguration(RECONNECT_INTERVAL_MS, 30, false, 60, autoSignOn));
+        new IsoMessageNetworkConfiguration(RECONNECT_INTERVAL_MS, 30, false, 60, autoSignOn, 60_000));
     MessageFactoryHelper messageFactoryHelper = new MessageFactoryHelper(PackagerConstant.DEFAULT);
     IsoMessageLoggerHelper loggerHelper = mock(IsoMessageLoggerHelper.class);
 
@@ -141,7 +142,10 @@ class ConnectionLifecycleTest {
         mock(TransactionProcessorParticipant.class),
         mock(TransactionResponseParticipant.class),
         ObservationRegistry.create(),
-        new ConnectionMonitor(healthCheckHelper, messageFactoryHelper, loggerHelper, properties))
+        new ConnectionMonitor(
+            new SignOnManager(healthCheckHelper, messageFactoryHelper, loggerHelper, properties),
+            properties),
+        healthCheckHelper)
         .client();
   }
 }

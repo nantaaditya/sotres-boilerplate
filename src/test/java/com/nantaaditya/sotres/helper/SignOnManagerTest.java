@@ -1,0 +1,221 @@
+package com.nantaaditya.sotres.helper;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
+import static org.mockito.Mockito.mock;
+
+import com.nantaaditya.sotres.model.constant.OutgoingProtocol;
+import com.nantaaditya.sotres.model.constant.PackagerConstant;
+import com.nantaaditya.sotres.properties.IsoMessageProperties;
+import com.nantaaditya.sotres.properties.embedded.IsoMessageNetworkConfiguration;
+import com.nantaaditya.sotres.support.LogCapture;
+import com.solab.iso8583.IsoMessage;
+import io.netty.channel.embedded.EmbeddedChannel;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+@DisplayName("SignOnManager")
+class SignOnManagerTest {
+
+  private static final int RETRY_MS = 15_000;
+
+  private final HealthCheckHelper healthCheckHelper = new HealthCheckHelper();
+  private final MessageFactoryHelper messageFactoryHelper =
+      new MessageFactoryHelper(PackagerConstant.DEFAULT);
+  private EmbeddedChannel channel;
+
+  @BeforeEach
+  void setUp() {
+    channel = new EmbeddedChannel();
+    channel.freezeTime();
+  }
+
+  @AfterEach
+  void tearDown() {
+    channel.finishAndReleaseAll();
+  }
+
+  @Test
+  @DisplayName("sends a sign on as soon as the connection is established")
+  void connected_sendsSignOn() {
+    manager(true).onConnected(channel);
+
+    IsoMessage sent = channel.readOutbound();
+    assertThat(IsoFieldHelper.getField(sent, 70)).isEqualTo("001");
+  }
+
+  @Test
+  @DisplayName("repeats the sign on every interval while it is unanswered")
+  void unanswered_isRepeated() {
+    manager(true).onConnected(channel);
+
+    assertThat(sentCount()).isEqualTo(1);
+    elapse(RETRY_MS - 1);
+    assertThat(sentCount()).isZero();
+    elapse(1);
+    assertThat(sentCount()).isEqualTo(1);
+    elapse(RETRY_MS);
+    assertThat(sentCount()).isEqualTo(1);
+  }
+
+  @Test
+  @DisplayName("stops repeating once approved")
+  void approved_stopsRepeating() {
+    SignOnManager manager = manager(true);
+    manager.onConnected(channel);
+    sentCount();
+
+    manager.onReply("00");
+    elapse(RETRY_MS * 3);
+
+    assertThat(sentCount()).isZero();
+    assertThat(healthCheckHelper.isSignedOn()).isTrue();
+    assertThat(healthCheckHelper.isHealthy()).isTrue();
+  }
+
+  @Test
+  @DisplayName("keeps repeating after a decline and warns with the response code")
+  void declined_keepsRepeating() {
+    SignOnManager manager = manager(true);
+    manager.onConnected(channel);
+    sentCount();
+
+    try (LogCapture logs = LogCapture.start()) {
+      manager.onReply("91");
+      await().untilAsserted(() -> assertThat(logs.warnings())
+          .anyMatch(message -> message.contains("declined with response code 91")));
+    }
+    elapse(RETRY_MS);
+
+    assertThat(sentCount()).isEqualTo(1);
+    assertThat(healthCheckHelper.isSignedOn()).isFalse();
+  }
+
+  @Test
+  @DisplayName("a lost connection stops the retry and clears the sign on; the next one starts again")
+  void reconnect_startsOver() {
+    SignOnManager manager = manager(true);
+    manager.onConnected(channel);
+    manager.onReply("00");
+    sentCount();
+
+    manager.onDisconnected();
+
+    assertThat(healthCheckHelper.isSignedOn()).isFalse();
+    assertThat(healthCheckHelper.isHealthy()).isFalse();
+    elapse(RETRY_MS * 2);
+    assertThat(sentCount()).isZero();
+
+    manager.onConnected(channel);
+    assertThat(sentCount()).isEqualTo(1);
+  }
+
+  @Test
+  @DisplayName("sign off stops the retry and is remembered across reconnects")
+  void signedOff_noAutomaticSignOn() {
+    SignOnManager manager = manager(true);
+    manager.onConnected(channel);
+    sentCount();
+
+    manager.signOff();
+    elapse(RETRY_MS * 2);
+    manager.onDisconnected();
+    manager.onConnected(channel);
+
+    assertThat(sentCount()).isZero();
+    assertThat(healthCheckHelper.isSignedOn()).isFalse();
+  }
+
+  @Test
+  @DisplayName("a late approval does not undo a sign off")
+  void lateApprovalAfterSignOff_isIgnored() {
+    SignOnManager manager = manager(true);
+    manager.onConnected(channel);
+
+    manager.signOff();
+    manager.onReply("00");
+
+    assertThat(healthCheckHelper.isSignedOn()).isFalse();
+  }
+
+  @Test
+  @DisplayName("a requested sign on lifts the sign off and retries like the automatic one")
+  void requestSignOn_afterSignOff() {
+    SignOnManager manager = manager(true);
+    manager.onConnected(channel);
+    manager.signOff();
+    sentCount();
+
+    manager.requestSignOn();
+
+    assertThat(sentCount()).isEqualTo(1);
+    elapse(RETRY_MS);
+    assertThat(sentCount()).isEqualTo(1);
+  }
+
+  @Test
+  @DisplayName("a sign on from the host lifts the sign off, signs on and stops the retry")
+  void hostSignOn_signsOn() {
+    SignOnManager manager = manager(true);
+    manager.onConnected(channel);
+    manager.signOff();
+    sentCount();
+
+    manager.onHostSignOn();
+    elapse(RETRY_MS * 2);
+
+    assertThat(healthCheckHelper.isSignedOn()).isTrue();
+    assertThat(sentCount()).isZero();
+    manager.onDisconnected();
+    manager.onConnected(channel);
+    assertThat(sentCount()).isEqualTo(1);
+  }
+
+  @Test
+  @DisplayName("with automatic sign on disabled nothing is sent until requested")
+  void autoDisabled_onlyOnRequest() {
+    SignOnManager manager = manager(false);
+    manager.onConnected(channel);
+    assertThat(sentCount()).isZero();
+
+    manager.requestSignOn();
+
+    assertThat(sentCount()).isEqualTo(1);
+  }
+
+  @Test
+  @DisplayName("a sign on requested while disconnected is sent on the next connection")
+  void requestWhileDisconnected_waitsForConnection() {
+    SignOnManager manager = manager(true);
+    manager.signOff();
+
+    manager.requestSignOn();
+    assertThat(sentCount()).isZero();
+    manager.onConnected(channel);
+
+    assertThat(sentCount()).isEqualTo(1);
+  }
+
+  private SignOnManager manager(boolean autoSignOn) {
+    IsoMessageProperties properties = new IsoMessageProperties(OutgoingProtocol.REST, null, null,
+        new IsoMessageNetworkConfiguration(60_000, 15_000, false, 30_000, autoSignOn, RETRY_MS));
+    return new SignOnManager(healthCheckHelper, messageFactoryHelper,
+        mock(IsoMessageLoggerHelper.class), properties);
+  }
+
+  private void elapse(long millis) {
+    channel.advanceTimeBy(millis, TimeUnit.MILLISECONDS);
+    channel.runScheduledPendingTasks();
+  }
+
+  private int sentCount() {
+    int count = 0;
+    while (channel.readOutbound() != null) {
+      count++;
+    }
+    return count;
+  }
+}

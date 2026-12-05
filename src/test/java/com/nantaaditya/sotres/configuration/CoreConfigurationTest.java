@@ -7,6 +7,7 @@ import static org.awaitility.Awaitility.await;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.nantaaditya.sotres.helper.SignOnManager;
 import com.github.kpavlov.jreactive8583.iso.J8583MessageFactory;
 import com.nantaaditya.sotres.helper.ConnectionMonitor;
 import com.nantaaditya.sotres.helper.CorrelationRegistry;
@@ -146,7 +147,7 @@ class CoreConfigurationTest {
         null,
         new IsoMessageLogConfiguration(false, true, false),
         new IsoMessageConnectionConfiguration(host, port, 1, "000000"),
-        new IsoMessageNetworkConfiguration(RECONNECT_INTERVAL_MS, 30, false, 60, false));
+        new IsoMessageNetworkConfiguration(RECONNECT_INTERVAL_MS, 30, false, 60, false, 60_000));
     MessageFactoryHelper messageFactoryHelper = mock(MessageFactoryHelper.class);
     J8583MessageFactory<com.solab.iso8583.IsoMessage> messageFactory = mock(J8583MessageFactory.class);
     when(messageFactoryHelper.getDefaultMessageFactory()).thenReturn(messageFactory);
@@ -165,7 +166,8 @@ class CoreConfigurationTest {
         mock(TransactionProcessorParticipant.class),
         mock(TransactionResponseParticipant.class),
         ObservationRegistry.create(),
-        new ConnectionMonitor(new HealthCheckHelper(), messageFactoryHelper,
-            mock(IsoMessageLoggerHelper.class), properties));
+        new ConnectionMonitor(new SignOnManager(new HealthCheckHelper(), messageFactoryHelper,
+            mock(IsoMessageLoggerHelper.class), properties), properties),
+        new HealthCheckHelper());
   }
 }

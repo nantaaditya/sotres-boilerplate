@@ -1,9 +1,7 @@
 package com.nantaaditya.sotres.helper;
 
-import com.nantaaditya.sotres.model.constant.NetworkInformationCode;
 import com.nantaaditya.sotres.model.logger.AppLogMessage;
 import com.nantaaditya.sotres.properties.IsoMessageProperties;
-import com.solab.iso8583.IsoMessage;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelDuplexHandler;
 import io.netty.channel.ChannelFutureListener;
@@ -17,18 +15,15 @@ import lombok.extern.log4j.Log4j2;
 import org.springframework.stereotype.Component;
 
 /**
- * Follows the ISO8583 connection: logs every attempt, signs on each time a connection is
- * established and forgets the sign on when it is lost. Reconnecting itself is done by the
- * library.
+ * Follows the ISO8583 connection: logs every attempt and tells {@link SignOnManager} when a
+ * connection is established or lost. Reconnecting itself is done by the library.
  */
 @Log4j2
 @Component
 @RequiredArgsConstructor
 public class ConnectionMonitor {
 
-  private final HealthCheckHelper healthCheckHelper;
-  private final MessageFactoryHelper messageFactoryHelper;
-  private final IsoMessageLoggerHelper isoMessageLoggerHelper;
+  private final SignOnManager signOnManager;
   private final IsoMessageProperties isoMessageProperties;
 
   // consecutive failures, reset once a connection is established
@@ -74,32 +69,12 @@ public class ConnectionMonitor {
   private void onConnected(Channel channel) {
     failedAttempts.set(0);
     log.info(AppLogMessage.message("#Channel - connected to {}", channel.remoteAddress()));
-    if (isoMessageProperties.network().autoSignOnEnabled()) {
-      signOn(channel);
-    }
+    signOnManager.onConnected(channel);
   }
 
   private void onDisconnected(Channel channel) {
-    // a sign on belongs to the connection it was made on
-    healthCheckHelper.setIsSignedOn(false);
-    healthCheckHelper.setIsHealthy(false);
+    signOnManager.onDisconnected();
     log.warn(AppLogMessage.message("#Channel - disconnected from {}, signed off locally",
         channel.remoteAddress()));
-  }
-
-  // written to this channel directly: the client does not expose it until after channelActive
-  private void signOn(Channel channel) {
-    try {
-      IsoMessage request = NetworkMessageHelper.create(messageFactoryHelper, NetworkInformationCode.LOGON);
-      isoMessageLoggerHelper.logIsoMessage(request, IsoMessageLoggerHelper.OUTGOING_ISO);
-      log.info(AppLogMessage.message("#Network - sending sign on after connecting"));
-      channel.writeAndFlush(request).addListener((ChannelFutureListener) future -> {
-        if (!future.isSuccess()) {
-          log.error(AppLogMessage.message("#Network - sign on could not be sent").error(future.cause()));
-        }
-      });
-    } catch (Exception e) {
-      log.error(AppLogMessage.message("#Network - sign on could not be built").error(e));
-    }
   }
 }

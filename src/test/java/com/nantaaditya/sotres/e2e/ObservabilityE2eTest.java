@@ -9,6 +9,7 @@ import static org.awaitility.Awaitility.await;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.tomakehurst.wiremock.WireMockServer;
+import com.nantaaditya.sotres.helper.HealthCheckHelper;
 import com.nantaaditya.sotres.BaseIntegrationTest;
 import com.nantaaditya.sotres.e2e.support.FakeIsoHost;
 import com.nantaaditya.sotres.e2e.support.IsoMessages;
@@ -74,6 +75,8 @@ class ObservabilityE2eTest extends BaseIntegrationTest {
 
   @Autowired
   SystemPropertiesService systemPropertiesService;
+  @Autowired
+  HealthCheckHelper healthCheckHelper;
 
   @Autowired
   TestObservationRegistry observationRegistry;
@@ -107,6 +110,7 @@ class ObservabilityE2eTest extends BaseIntegrationTest {
   @BeforeEach
   void ready() {
     await().atMost(Duration.ofSeconds(20)).until(ISO_HOST::isClientConnected);
+    await().atMost(Duration.ofSeconds(10)).until(healthCheckHelper::isSignedOn);
     for (ConfigGroup group : ConfigGroup.values()) {
       systemPropertiesService.reload(group);
     }

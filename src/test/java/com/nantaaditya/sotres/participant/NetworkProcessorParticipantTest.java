@@ -3,11 +3,14 @@ package com.nantaaditya.sotres.participant;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.nantaaditya.sotres.helper.MessageFactoryHelper;
+import com.nantaaditya.sotres.helper.SignOnManager;
 import com.nantaaditya.sotres.helper.HealthCheckHelper;
 import com.nantaaditya.sotres.helper.IsoMessageLoggerHelper;
 import com.nantaaditya.sotres.helper.IsoResponseSender;
@@ -48,7 +51,9 @@ class NetworkProcessorParticipantTest {
   @BeforeEach
   void setUp() {
     healthCheckHelper = new HealthCheckHelper();
-    participant = new NetworkProcessorParticipant(healthCheckHelper, isoMessageLoggerHelper,
+    SignOnManager signOnManager = new SignOnManager(healthCheckHelper,
+        mock(MessageFactoryHelper.class), isoMessageLoggerHelper, null);
+    participant = new NetworkProcessorParticipant(signOnManager, isoMessageLoggerHelper,
         isoResponseSender);
   }
 
@@ -130,7 +135,6 @@ class NetworkProcessorParticipantTest {
     void signOn_responseApproved_setsSignedOnAndHealthy() {
       when(msg.getType()).thenReturn(0x810);
       when(msg.getField(70)).thenReturn(isoValue("001"));
-      when(msg.hasField(39)).thenReturn(true);
       when(msg.getField(39)).thenReturn(isoValue("00"));
 
       participant.onMessage(ctx, msg);
@@ -144,7 +148,6 @@ class NetworkProcessorParticipantTest {
     void signOn_responseDeclined_clearsSignedOnAndHealthy() {
       when(msg.getType()).thenReturn(0x810);
       when(msg.getField(70)).thenReturn(isoValue("001"));
-      when(msg.hasField(39)).thenReturn(true);
       when(msg.getField(39)).thenReturn(isoValue("99"));
 
       participant.onMessage(ctx, msg);
@@ -158,7 +161,6 @@ class NetworkProcessorParticipantTest {
     void signOn_responseWithoutResponseCode_clearsSignedOnAndHealthy() {
       when(msg.getType()).thenReturn(0x810);
       when(msg.getField(70)).thenReturn(isoValue("001"));
-      when(msg.hasField(39)).thenReturn(false);
 
       participant.onMessage(ctx, msg);
 
@@ -186,8 +188,8 @@ class NetworkProcessorParticipantTest {
     }
 
     @Test
-    @DisplayName("0x810 response: clears isSignedOn without sending a response")
-    void signOff_response_clearsSignedOnWithoutResponse() {
+    @DisplayName("0x810 response: only logged, we signed off when we sent the request")
+    void signOff_response_changesNothing() {
       healthCheckHelper.setIsSignedOn(true);
 
       when(msg.getType()).thenReturn(0x810);
@@ -195,7 +197,7 @@ class NetworkProcessorParticipantTest {
 
       participant.onMessage(ctx, msg);
 
-      assertThat(healthCheckHelper.isSignedOn()).isFalse();
+      assertThat(healthCheckHelper.isSignedOn()).isTrue();
       verify(isoResponseSender, never()).sendResponse(any(ChannelHandlerContext.class),
           any(IsoMessage.class), any(String.class));
     }

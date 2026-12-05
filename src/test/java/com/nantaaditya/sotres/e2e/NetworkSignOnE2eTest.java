@@ -1,8 +1,12 @@
 package com.nantaaditya.sotres.e2e;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
+import com.nantaaditya.sotres.e2e.support.IsoMessages;
+
 import com.nantaaditya.sotres.helper.HealthCheckHelper;
+import com.nantaaditya.sotres.helper.IsoFieldHelper;
 import com.nantaaditya.sotres.helper.MessageFactoryHelper;
 import com.solab.iso8583.IsoMessage;
 import com.solab.iso8583.IsoType;
@@ -34,6 +38,35 @@ class NetworkSignOnE2eTest extends SharedInfraE2eTestBase {
     reply.setValue(48, "6011000112N003602", IsoType.LLLVAR, 20);
 
     assertSignsOn(reply);
+  }
+
+  @Test
+  @DisplayName("after a sign off from the host transactions get 91 until the host signs on again")
+  void hostSignOff_blocksTransactionsUntilSignOn() throws InterruptedException {
+    await().atMost(Duration.ofSeconds(10)).until(ISO_HOST::isClientConnected);
+    try {
+      ISO_HOST.send(networkRequest("002"));
+      await().atMost(Duration.ofSeconds(5)).until(() -> !healthCheckHelper.isSignedOn());
+      ISO_HOST.drain();
+
+      ISO_HOST.send(IsoMessages.authRequest("4111111111111111", "970000", 150000, "000321",
+          "RRN000000321", "E001"));
+      IsoMessage reply = ISO_HOST.awaitMessage(m -> m.getType() == 0x210, Duration.ofSeconds(10));
+
+      assertThat(reply).as("0210 reply").isNotNull();
+      assertThat(IsoFieldHelper.getField(reply, 39)).isEqualTo("91");
+    } finally {
+      ISO_HOST.send(networkRequest("001"));
+      await().atMost(Duration.ofSeconds(5)).until(healthCheckHelper::isSignedOn);
+    }
+  }
+
+  private IsoMessage networkRequest(String code) {
+    IsoMessage request = messageFactoryHelper.getDefaultMessageFactory().newMessage(0x800);
+    request.setValue(7, "1205093000", IsoType.NUMERIC, 10);
+    request.setValue(11, "000002", IsoType.NUMERIC, 6);
+    request.setValue(70, code, IsoType.NUMERIC, 3);
+    return request;
   }
 
   private IsoMessage signOnReply() {

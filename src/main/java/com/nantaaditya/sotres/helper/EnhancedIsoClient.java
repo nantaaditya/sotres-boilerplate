@@ -38,6 +38,7 @@ public class EnhancedIsoClient
   private final ObservationRegistry observationRegistry;
   private final TracerHelper tracerHelper;
   private final Tracer tracer;
+  private final HealthCheckHelper healthCheckHelper;
 
   public EnhancedIsoClient(IsoClientConfigurationRequest clientConfiguration) {
 
@@ -49,6 +50,7 @@ public class EnhancedIsoClient
     this.observationRegistry = clientConfiguration.observationRegistry();
     this.tracerHelper = clientConfiguration.tracerHelper();
     this.tracer = tracerHelper.getTracer();
+    this.healthCheckHelper = clientConfiguration.healthCheckHelper();
     this.setConfigurer(new ConnectorConfigurer<ClientConfiguration, Bootstrap>() {
       @Override
       public void configurePipeline(ChannelPipeline pipeline, ClientConfiguration configuration) {
@@ -86,6 +88,7 @@ public class EnhancedIsoClient
    */
   public void sendWithCallback(IsoMessage request) {
     requireWritableChannel();
+    requireSignedOn();
     if (RegistryType.CALLBACK != this.registryType) {
       throw new IllegalStateException("callback mode not enabled (client.registry-type != CALLBACK)");
     }
@@ -116,6 +119,7 @@ public class EnhancedIsoClient
    */
   public IsoMessage send(IsoMessage request, Duration timeout) {
     requireWritableChannel();
+    requireSignedOn();
     if (RegistryType.RESPONSE != this.registryType) {
       throw new IllegalStateException("response mode not enabled (client.registry-type != RESPONSE)");
     }
@@ -172,6 +176,13 @@ public class EnhancedIsoClient
     Channel channel = getChannel();
     if (channel == null || !channel.isWritable()) {
       throw new IllegalStateException("Channel not writable or disconnected");
+    }
+  }
+
+  // transactions only: network messages go through the inherited send methods
+  private void requireSignedOn() {
+    if (!healthCheckHelper.isSignedOn()) {
+      throw new IllegalStateException("not signed on");
     }
   }
 

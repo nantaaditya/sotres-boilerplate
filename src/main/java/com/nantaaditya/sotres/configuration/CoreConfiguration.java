@@ -2,6 +2,7 @@ package com.nantaaditya.sotres.configuration;
 
 import com.github.kpavlov.jreactive8583.client.ClientConfiguration;
 import com.nantaaditya.sotres.helper.ConnectionMonitor;
+import com.nantaaditya.sotres.helper.HealthCheckHelper;
 import com.nantaaditya.sotres.helper.CorrelationRegistry;
 import com.nantaaditya.sotres.helper.EnhancedIsoClient;
 import com.nantaaditya.sotres.helper.IsoMessageLoggerHelper;
@@ -45,6 +46,7 @@ public class CoreConfiguration {
   private final TransactionResponseParticipant transactionResponseParticipant;
   private final ObservationRegistry observationRegistry;
   private final ConnectionMonitor connectionMonitor;
+  private final HealthCheckHelper healthCheckHelper;
 
   @Bean
   public EnhancedIsoClient client() throws InterruptedException {
@@ -106,7 +108,8 @@ public class CoreConfiguration {
         participantConfigurationProperties,
         clientProperties,
         observationRegistry,
-        connectionMonitor
+        connectionMonitor,
+        healthCheckHelper
     );
   }
 

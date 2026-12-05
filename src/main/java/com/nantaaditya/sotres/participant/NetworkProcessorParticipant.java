@@ -1,10 +1,10 @@
 package com.nantaaditya.sotres.participant;
 
 import com.github.kpavlov.jreactive8583.IsoMessageListener;
-import com.nantaaditya.sotres.helper.HealthCheckHelper;
 import com.nantaaditya.sotres.helper.IsoFieldHelper;
 import com.nantaaditya.sotres.helper.IsoMessageLoggerHelper;
 import com.nantaaditya.sotres.helper.IsoResponseSender;
+import com.nantaaditya.sotres.helper.SignOnManager;
 import com.nantaaditya.sotres.model.constant.IsoResponseCode;
 import com.nantaaditya.sotres.model.constant.NetworkInformationCode;
 import com.nantaaditya.sotres.model.logger.AppLogMessage;
@@ -22,7 +22,7 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class NetworkProcessorParticipant implements IsoMessageListener<IsoMessage> {
 
-  private final HealthCheckHelper healthCheckHelper;
+  private final SignOnManager signOnManager;
   private final IsoMessageLoggerHelper isoMessageLoggerHelper;
   private final IsoResponseSender isoResponseSender;
 
@@ -56,23 +56,23 @@ public class NetworkProcessorParticipant implements IsoMessageListener<IsoMessag
     switch (isoMessage.getType()) {
       case 0x800 -> {
         log.info(AppLogMessage.message("#Network - got message sign on request"));
-        healthCheckHelper.setIsSignedOn(true);
-        healthCheckHelper.setIsHealthy(true);
+        signOnManager.onHostSignOn();
 
         sendApproved(channelHandlerContext, isoMessage);
       }
       case 0x810 -> {
         log.info(AppLogMessage.message("#Network - got message sign on response"));
-        healthCheckHelper.setIsSignedOn(isSuccess(isoMessage));
-        healthCheckHelper.setIsHealthy(isSuccess(isoMessage));
+        signOnManager.onReply(IsoFieldHelper.getField(isoMessage, 39));
       }
       default -> warnUnexpectedType(isoMessage);
     }
   }
 
   private void handleSignOff(ChannelHandlerContext channelHandlerContext, IsoMessage isoMessage) {
-    // cleared first, so we stop counting as signed on before the peer sees the reply
-    healthCheckHelper.setIsSignedOn(false);
+    if (isoMessage.getType() == 0x800) {
+      // first, so we stop counting as signed on before the peer sees the reply
+      signOnManager.signOff();
+    }
     acknowledge(channelHandlerContext, isoMessage, "sign off");
   }
 
@@ -96,10 +96,5 @@ public class NetworkProcessorParticipant implements IsoMessageListener<IsoMessag
   private void warnUnexpectedType(IsoMessage isoMessage) {
     log.warn(AppLogMessage.message("#Network - ignoring message with unexpected MTI {}",
         Integer.toHexString(isoMessage.getType())));
-  }
-
-  private boolean isSuccess(IsoMessage isoMessage) {
-    return isoMessage.hasField(39) ?
-        StringUtils.equals(IsoFieldHelper.getField(isoMessage,39), IsoResponseCode.APPROVED.getCode()) : false;
   }
 }

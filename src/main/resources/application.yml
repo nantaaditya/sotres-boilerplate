@@ -53,6 +53,7 @@ iso8583.configuration:
     scheduled-echo-enabled: ${SCHEDULED_ECHO_ENABLED:true}
     echo-interval: ${ECHO_INTERVAL:30000}
     auto-sign-on-enabled: ${AUTO_SIGN_ON_ENABLED:true}
+    sign-on-retry-interval: ${SIGN_ON_RETRY_INTERVAL:15000}
 
 # Participant Pool Configurations
 participant.configuration.pool:

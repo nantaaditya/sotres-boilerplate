@@ -14,6 +14,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.nantaaditya.sotres.helper.HealthCheckHelper;
 import com.nantaaditya.sotres.helper.IsoMessageLoggerHelper;
 import com.nantaaditya.sotres.helper.IsoResponseSender;
 import com.nantaaditya.sotres.helper.TracerHelper;
@@ -51,6 +52,8 @@ import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.Semaphore;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -107,6 +110,8 @@ class TransactionProcessorParticipantTest {
       new ParticipantPoolConfiguration(100, 2000);
 
   private TransactionProcessorParticipant participant;
+
+  private final HealthCheckHelper healthCheckHelper = new HealthCheckHelper();
 
   @BeforeEach
   void setUp() {
@@ -174,6 +179,7 @@ class TransactionProcessorParticipantTest {
             ConfigGroup.CURRENCY_FRACTIONS.getPropertyId()))
         .thenReturn("360:2");
 
+    healthCheckHelper.setIsSignedOn(true);
     participant = buildParticipant(List.of(), new Semaphore(100));
   }
 
@@ -197,7 +203,8 @@ class TransactionProcessorParticipantTest {
         isoMessageProperties,
         clientProperties,
         executor,
-        bulkhead
+        bulkhead,
+        healthCheckHelper
     );
   }
 
@@ -217,7 +224,8 @@ class TransactionProcessorParticipantTest {
         isoMessageProperties,
         clientProperties,
         executor,
-        bulkhead
+        bulkhead,
+        healthCheckHelper
     );
   }
 
@@ -276,6 +284,43 @@ class TransactionProcessorParticipantTest {
 
       assertThat(result).isTrue();
       verify(span).end();
+    }
+  }
+
+  @Nested
+  @DisplayName("onMessage — not signed on")
+  class NotSignedOn {
+
+    @BeforeEach
+    void signOff() {
+      healthCheckHelper.setIsSignedOn(false);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0x200, 0x400, 0x420})
+    @DisplayName("a transaction request is answered with 91 and goes no further")
+    @SuppressWarnings("unchecked")
+    void request_isRejected(int mti) {
+      when(msg.getType()).thenReturn(mti);
+
+      boolean result = participant.onMessage(ctx, msg);
+
+      assertThat(result).isFalse();
+      verify(isoResponseSender)
+          .sendResponseWithObservation(any(ParticipantContext.class), eq("91"), isNull());
+      verify(senderProtocolStrategy, never()).send(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("a response still passes")
+    @SuppressWarnings("unchecked")
+    void response_passes() {
+      when(msg.getType()).thenReturn(0x210);
+
+      participant.onMessage(ctx, msg);
+
+      verify(isoResponseSender, never())
+          .sendResponseWithObservation(any(ParticipantContext.class), eq("91"), isNull());
     }
   }
 

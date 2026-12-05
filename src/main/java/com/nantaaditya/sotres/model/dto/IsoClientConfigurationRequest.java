@@ -3,6 +3,7 @@ package com.nantaaditya.sotres.model.dto;
 import com.github.kpavlov.jreactive8583.client.ClientConfiguration;
 import com.github.kpavlov.jreactive8583.iso.MessageFactory;
 import com.nantaaditya.sotres.helper.ConnectionMonitor;
+import com.nantaaditya.sotres.helper.HealthCheckHelper;
 import com.nantaaditya.sotres.helper.CorrelationRegistry;
 import com.nantaaditya.sotres.helper.IsoMessageLoggerHelper;
 import com.nantaaditya.sotres.helper.IsoResponseSender;
@@ -26,7 +27,8 @@ public record IsoClientConfigurationRequest(
     ParticipantConfigurationProperties participantConfigurationProperties,
     ClientProperties clientProperties,
     ObservationRegistry observationRegistry,
-    ConnectionMonitor connectionMonitor
+    ConnectionMonitor connectionMonitor,
+    HealthCheckHelper healthCheckHelper
 ) {
 
 }
