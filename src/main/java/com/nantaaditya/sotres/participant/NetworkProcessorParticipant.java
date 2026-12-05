@@ -68,7 +68,8 @@ public class NetworkProcessorParticipant implements IsoMessageListener<IsoMessag
       }
       case 0x810 -> {
         log.info(AppLogMessage.message("#Network - got message sign on response"));
-        signOnManager.onReply(IsoFieldHelper.getField(isoMessage, 39));
+        signOnManager.onReply(IsoFieldHelper.getField(isoMessage, 11),
+            IsoFieldHelper.getField(isoMessage, 39));
       }
       default -> warnUnexpectedType(isoMessage);
     }

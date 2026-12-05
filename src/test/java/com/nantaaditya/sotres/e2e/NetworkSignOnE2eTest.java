@@ -9,6 +9,7 @@ import com.nantaaditya.sotres.e2e.support.IsoMessages;
 import com.nantaaditya.sotres.helper.HealthCheckHelper;
 import com.nantaaditya.sotres.helper.IsoFieldHelper;
 import com.nantaaditya.sotres.helper.MessageFactoryHelper;
+import com.nantaaditya.sotres.helper.SignOnManager;
 import com.solab.iso8583.IsoMessage;
 import com.solab.iso8583.IsoType;
 import java.time.Duration;
@@ -28,6 +29,9 @@ class NetworkSignOnE2eTest extends SharedInfraE2eTestBase {
 
   @Autowired
   NetworkService networkService;
+
+  @Autowired
+  SignOnManager signOnManager;
 
   @Test
   @DisplayName("an approved 0810 without DE48 signs the application on")
@@ -97,20 +101,28 @@ class NetworkSignOnE2eTest extends SharedInfraE2eTestBase {
   private IsoMessage signOnReply() {
     IsoMessage reply = messageFactoryHelper.getDefaultMessageFactory().newMessage(0x810);
     reply.setValue(7, "1205093000", IsoType.NUMERIC, 10);
-    reply.setValue(11, "000001", IsoType.NUMERIC, 6);
     reply.setValue(39, "00", IsoType.ALPHA, 2);
     reply.setValue(70, "001", IsoType.NUMERIC, 3);
     return reply;
   }
 
   private void assertSignsOn(IsoMessage reply) throws InterruptedException {
-    await().atMost(Duration.ofSeconds(10)).until(ISO_HOST::isClientConnected);
-    // the host auto replies to the sign on sent at connect; let that settle before resetting
-    ISO_HOST.noMessage(_ -> false, Duration.ofSeconds(1));
-    healthCheckHelper.setIsSignedOn(false);
+    await().atMost(Duration.ofSeconds(10)).until(healthCheckHelper::isSignedOn);
+    ISO_HOST.drain();
+    ISO_HOST.answerNetworkRequests(false);
+    try {
+      healthCheckHelper.setIsSignedOn(false);
+      signOnManager.requestSignOn();
+      IsoMessage request = ISO_HOST.awaitMessage(
+          m -> "001".equals(IsoFieldHelper.getField(m, 70)), Duration.ofSeconds(10));
+      assertThat(request).as("sign on request").isNotNull();
+      reply.setValue(11, IsoFieldHelper.getField(request, 11), IsoType.NUMERIC, 6);
 
-    ISO_HOST.send(reply);
+      ISO_HOST.send(reply);
 
-    await().atMost(Duration.ofSeconds(5)).until(healthCheckHelper::isSignedOn);
+      await().atMost(Duration.ofSeconds(5)).until(healthCheckHelper::isSignedOn);
+    } finally {
+      ISO_HOST.answerNetworkRequests(true);
+    }
   }
 }

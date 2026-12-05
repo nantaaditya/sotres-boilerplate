@@ -7,6 +7,8 @@ import com.nantaaditya.sotres.properties.IsoMessageProperties;
 import com.solab.iso8583.IsoMessage;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelFutureListener;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import lombok.RequiredArgsConstructor;
@@ -22,12 +24,17 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class SignOnManager {
 
+  // how many unanswered attempts are remembered; with the default interval that is five minutes
+  private static final int MAX_PENDING_SIGN_ON = 20;
+
   private final HealthCheckHelper healthCheckHelper;
   private final MessageFactoryHelper messageFactoryHelper;
   private final IsoMessageLoggerHelper isoMessageLoggerHelper;
   private final IsoMessageProperties isoMessageProperties;
 
   private final Object lock = new Object();
+  // STANs of the sign ons that can still be answered, oldest first
+  private final Set<String> pendingSignOns = new LinkedHashSet<>();
   private Channel channel;
   private ScheduledFuture<?> retry;
   private boolean isSignedOff;
@@ -50,7 +57,7 @@ public class SignOnManager {
   /** A sign on belongs to the connection it was made on. */
   public void onDisconnected() {
     synchronized (lock) {
-      stopRetry();
+      abandonSignOn();
       channel = null;
       markSignedOn(false);
     }
@@ -72,7 +79,7 @@ public class SignOnManager {
   public void onHostSignOn() {
     synchronized (lock) {
       isSignedOff = false;
-      stopRetry();
+      abandonSignOn();
       markSignedOn(true);
     }
   }
@@ -81,23 +88,27 @@ public class SignOnManager {
   public void signOff() {
     synchronized (lock) {
       isSignedOff = true;
-      stopRetry();
+      abandonSignOn();
       session++;
       healthCheckHelper.setIsSignedOn(false);
     }
   }
 
-  /** Reply to a sign on of ours. */
-  public void onReply(String responseCode) {
+  /**
+   * Reply to a sign on of ours, matched on the STAN (DE11). An approval of any unanswered attempt
+   * signs us on; whatever arrives for the other attempts after that is ignored.
+   */
+  public void onReply(String stan, String responseCode) {
     synchronized (lock) {
-      if (isSignedOff) {
-        log.warn(AppLogMessage.message("#Network - ignoring sign on response, signed off since"));
+      if (!pendingSignOns.remove(stan)) {
+        log.warn(AppLogMessage.message("#Network - ignoring sign on response, nothing pending for STAN {}",
+            String.valueOf(stan)));
         return;
       }
       boolean isApproved = IsoResponseCode.APPROVED.getCode().equals(responseCode);
       markSignedOn(isApproved);
       if (isApproved) {
-        stopRetry();
+        abandonSignOn();
       } else {
         log.warn(AppLogMessage.message("#Network - sign on declined with response code {}",
             String.valueOf(responseCode)));
@@ -155,6 +166,19 @@ public class SignOnManager {
         () -> send(target), interval, interval, TimeUnit.MILLISECONDS);
   }
 
+  // stops retrying and forgets the attempts: their replies no longer matter
+  private void abandonSignOn() {
+    stopRetry();
+    pendingSignOns.clear();
+  }
+
+  private void remember(String stan) {
+    pendingSignOns.add(stan);
+    if (pendingSignOns.size() > MAX_PENDING_SIGN_ON) {
+      pendingSignOns.remove(pendingSignOns.iterator().next());
+    }
+  }
+
   private void stopRetry() {
     if (retry != null) {
       retry.cancel(false);
@@ -162,20 +186,28 @@ public class SignOnManager {
     }
   }
 
-  // each attempt is a new message, with its own STAN and transmission time
+  // each attempt is a new message, with its own STAN and transmission time. Under the lock, so a
+  // retry that is already running cannot slip a sign on out after a sign off from another thread.
   private void send(Channel target) {
-    try {
-      IsoMessage request = NetworkMessageHelper.create(messageFactoryHelper, NetworkInformationCode.LOGON);
-      isoMessageLoggerHelper.logIsoMessage(request, IsoMessageLoggerHelper.OUTGOING_ISO);
-      log.info(AppLogMessage.message("#Network - sending sign on"));
-      target.writeAndFlush(request).addListener((ChannelFutureListener) future -> {
-        if (!future.isSuccess()) {
-          log.error(AppLogMessage.message("#Network - sign on could not be sent").error(future.cause()));
-        }
-      });
-    } catch (Exception e) {
-      // swallowed on purpose: an exception would end the scheduled retry
-      log.error(AppLogMessage.message("#Network - sign on could not be built").error(e));
+    synchronized (lock) {
+      if (isSignedOff) {
+        return;
+      }
+      try {
+        IsoMessage request = NetworkMessageHelper.create(messageFactoryHelper, NetworkInformationCode.LOGON);
+        // before the write: the reply can arrive before this method returns
+        remember(IsoFieldHelper.getField(request, 11));
+        isoMessageLoggerHelper.logIsoMessage(request, IsoMessageLoggerHelper.OUTGOING_ISO);
+        log.info(AppLogMessage.message("#Network - sending sign on"));
+        target.writeAndFlush(request).addListener((ChannelFutureListener) future -> {
+          if (!future.isSuccess()) {
+            log.error(AppLogMessage.message("#Network - sign on could not be sent").error(future.cause()));
+          }
+        });
+      } catch (Exception e) {
+        // swallowed on purpose: an exception would end the scheduled retry
+        log.error(AppLogMessage.message("#Network - sign on could not be built").error(e));
+      }
     }
   }
 }

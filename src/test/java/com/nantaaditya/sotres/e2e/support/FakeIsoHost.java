@@ -36,6 +36,7 @@ public final class FakeIsoHost {
   private final Iso8583Server<IsoMessage> server;
   private final MessageFactory<IsoMessage> messageFactory;
   private volatile String echoResponseCode = "00";
+  private volatile boolean isAnswering = true;
   private final AtomicReference<Channel> clientChannel = new AtomicReference<>();
   private final BlockingQueue<IsoMessage> received = new LinkedBlockingQueue<>();
 
@@ -70,6 +71,11 @@ public final class FakeIsoHost {
 
   public void stop() {
     server.shutdown();
+  }
+
+  /** While false, network requests stay unanswered so that a test can reply itself. */
+  public void answerNetworkRequests(boolean answer) {
+    isAnswering = answer;
   }
 
   /** Response code given to the application's echoes from now on. */
@@ -169,7 +175,7 @@ public final class FakeIsoHost {
     public void channelRead(ChannelHandlerContext ctx, Object msg) throws Exception {
       if (msg instanceof IsoMessage isoMessage) {
         received.offer(isoMessage);
-        if (isoMessage.getType() == 0x800) {
+        if (isoMessage.getType() == 0x800 && isAnswering) {
           approve(ctx, isoMessage);
         }
       }

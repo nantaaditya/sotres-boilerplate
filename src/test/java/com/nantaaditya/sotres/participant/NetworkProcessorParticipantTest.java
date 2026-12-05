@@ -133,42 +133,20 @@ class NetworkProcessorParticipantTest {
       verify(isoResponseSender).sendResponse(ctx, msg, "00");
     }
 
-    @Test
-    @DisplayName("0x810 response with DE39=00: sets isSignedOn and isHealthy to true")
-    void signOn_responseApproved_setsSignedOnAndHealthy() {
+    @ParameterizedTest
+    @ValueSource(strings = {"00", "99"})
+    @DisplayName("0x810 response: hands STAN and response code to the sign on manager")
+    void signOn_response_isHandedOver(String responseCode) {
+      SignOnManager signOnManager = mock(SignOnManager.class);
       when(msg.getType()).thenReturn(0x810);
       when(msg.getField(70)).thenReturn(isoValue("001"));
-      when(msg.getField(39)).thenReturn(isoValue("00"));
+      when(msg.getField(11)).thenReturn(isoValue("123456"));
+      when(msg.getField(39)).thenReturn(isoValue(responseCode));
 
-      participant.onMessage(ctx, msg);
+      new NetworkProcessorParticipant(signOnManager, echoTracker, isoMessageLoggerHelper,
+          isoResponseSender).onMessage(ctx, msg);
 
-      assertThat(healthCheckHelper.isSignedOn()).isTrue();
-      assertThat(healthCheckHelper.isHealthy()).isTrue();
-    }
-
-    @Test
-    @DisplayName("0x810 response with DE39 != 00: sets isSignedOn and isHealthy to false")
-    void signOn_responseDeclined_clearsSignedOnAndHealthy() {
-      when(msg.getType()).thenReturn(0x810);
-      when(msg.getField(70)).thenReturn(isoValue("001"));
-      when(msg.getField(39)).thenReturn(isoValue("99"));
-
-      participant.onMessage(ctx, msg);
-
-      assertThat(healthCheckHelper.isSignedOn()).isFalse();
-      assertThat(healthCheckHelper.isHealthy()).isFalse();
-    }
-
-    @Test
-    @DisplayName("0x810 response with no DE39: treats as not approved, clears isSignedOn and isHealthy")
-    void signOn_responseWithoutResponseCode_clearsSignedOnAndHealthy() {
-      when(msg.getType()).thenReturn(0x810);
-      when(msg.getField(70)).thenReturn(isoValue("001"));
-
-      participant.onMessage(ctx, msg);
-
-      assertThat(healthCheckHelper.isSignedOn()).isFalse();
-      assertThat(healthCheckHelper.isHealthy()).isFalse();
+      verify(signOnManager).onReply("123456", responseCode);
     }
   }
 

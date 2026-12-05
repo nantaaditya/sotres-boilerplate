@@ -11,6 +11,8 @@ import com.nantaaditya.sotres.properties.embedded.IsoMessageNetworkConfiguration
 import com.nantaaditya.sotres.support.LogCapture;
 import com.solab.iso8583.IsoMessage;
 import io.netty.channel.embedded.EmbeddedChannel;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -25,6 +27,7 @@ class SignOnManagerTest {
   private final HealthCheckHelper healthCheckHelper = new HealthCheckHelper();
   private final MessageFactoryHelper messageFactoryHelper =
       new MessageFactoryHelper(PackagerConstant.DEFAULT);
+  private final List<String> sentStans = new ArrayList<>();
   private EmbeddedChannel channel;
 
   @BeforeEach
@@ -68,7 +71,7 @@ class SignOnManagerTest {
     manager.onConnected(channel);
     sentCount();
 
-    manager.onReply("00");
+    manager.onReply(latestStan(), "00");
     elapse(RETRY_MS * 3);
 
     assertThat(sentCount()).isZero();
@@ -84,7 +87,7 @@ class SignOnManagerTest {
     sentCount();
 
     try (LogCapture logs = LogCapture.start()) {
-      manager.onReply("91");
+      manager.onReply(latestStan(), "91");
       await().untilAsserted(() -> assertThat(logs.warnings())
           .anyMatch(message -> message.contains("declined with response code 91")));
     }
@@ -95,11 +98,72 @@ class SignOnManagerTest {
   }
 
   @Test
+  @DisplayName("once approved, a late decline of an earlier or later attempt changes nothing")
+  void lateDeclineAfterApproval_isIgnored() {
+    SignOnManager manager = manager(true);
+    manager.onConnected(channel);
+    String first = latestStan();
+    elapse(RETRY_MS);
+    String second = latestStan();
+
+    manager.onReply(first, "00");
+    manager.onReply(second, "94");
+
+    assertThat(healthCheckHelper.isSignedOn()).isTrue();
+  }
+
+  @Test
+  @DisplayName("a host that is always slower than the retry interval can still approve")
+  void approvalOfAnEarlierAttempt_signsOn() {
+    SignOnManager manager = manager(true);
+    manager.onConnected(channel);
+    String first = latestStan();
+    elapse(RETRY_MS);
+    elapse(RETRY_MS);
+    sentCount();
+
+    manager.onReply(first, "00");
+    elapse(RETRY_MS * 3);
+
+    assertThat(healthCheckHelper.isSignedOn()).isTrue();
+    assertThat(sentCount()).isZero();
+  }
+
+  @Test
+  @DisplayName("a reply that answers nothing we are waiting for is ignored")
+  void unknownReply_isIgnored() {
+    SignOnManager manager = manager(true);
+    manager.onConnected(channel);
+    sentCount();
+
+    manager.onReply("not-ours", "00");
+    manager.onReply(null, "00");
+
+    assertThat(healthCheckHelper.isSignedOn()).isFalse();
+    elapse(RETRY_MS);
+    assertThat(sentCount()).isEqualTo(1);
+  }
+
+  @Test
+  @DisplayName("an attempt made on a lost connection cannot approve the next one")
+  void replyForALostConnection_isIgnored() {
+    SignOnManager manager = manager(true);
+    manager.onConnected(channel);
+    String old = latestStan();
+    manager.onDisconnected();
+    manager.onConnected(channel);
+
+    manager.onReply(old, "00");
+
+    assertThat(healthCheckHelper.isSignedOn()).isFalse();
+  }
+
+  @Test
   @DisplayName("a lost connection stops the retry and clears the sign on; the next one starts again")
   void reconnect_startsOver() {
     SignOnManager manager = manager(true);
     manager.onConnected(channel);
-    manager.onReply("00");
+    manager.onReply(latestStan(), "00");
     sentCount();
 
     manager.onDisconnected();
@@ -135,8 +199,9 @@ class SignOnManagerTest {
     SignOnManager manager = manager(true);
     manager.onConnected(channel);
 
+    String stan = latestStan();
     manager.signOff();
-    manager.onReply("00");
+    manager.onReply(stan, "00");
 
     assertThat(healthCheckHelper.isSignedOn()).isFalse();
   }
@@ -239,7 +304,7 @@ class SignOnManagerTest {
     long previous = manager.session();
     manager.onDisconnected();
     manager.onConnected(channel);
-    manager.onReply("00");
+    manager.onReply(latestStan(), "00");
     sentCount();
 
     for (int i = 0; i < 3; i++) {
@@ -267,7 +332,7 @@ class SignOnManagerTest {
   private SignOnManager signedOnManager() {
     SignOnManager manager = manager(true);
     manager.onConnected(channel);
-    manager.onReply("00");
+    manager.onReply(latestStan(), "00");
     sentCount();
     return manager;
   }
@@ -286,9 +351,15 @@ class SignOnManagerTest {
 
   private int sentCount() {
     int count = 0;
-    while (channel.readOutbound() != null) {
+    for (IsoMessage sent = channel.readOutbound(); sent != null; sent = channel.readOutbound()) {
+      sentStans.add(IsoFieldHelper.getField(sent, 11));
       count++;
     }
     return count;
+  }
+
+  private String latestStan() {
+    sentCount();
+    return sentStans.getLast();
   }
 }
