@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
@@ -15,6 +16,7 @@ import com.nantaaditya.sotres.model.constant.ConfigGroup;
 import static org.mockito.Mockito.when;
 
 import com.nantaaditya.sotres.client.TransactionClient;
+import com.nantaaditya.sotres.helper.IsoFieldHelper;
 import com.nantaaditya.sotres.helper.IsoResponseSender;
 import com.nantaaditya.sotres.helper.TracerHelper;
 import com.nantaaditya.sotres.model.constant.HeaderConstant;
@@ -157,6 +159,31 @@ class RestProtocolStrategyTest {
 
     verify(isoResponseSender).sendResponseWithObservation(eq(participantCtx), eq("96"), isNull(),
         any(Consumer.class));
+  }
+
+  @Test
+  @DisplayName("handleResponse answers a successful transaction whose approval code is shorter than DE38")
+  void handleResponse_withShortApprovalCode_answersMappedCode() {
+    when(systemPropertiesService.getProperty(ConfigGroup.SILENT_RESPONSE_CODE, "silent_codes"))
+        .thenReturn(null);
+    when(systemPropertiesService.getProperty(ConfigGroup.RESPONSE_MAPPING, "incoming_outgoing_mapping"))
+        .thenReturn("00:00");
+    when(participantCtx.getResponseContext()).thenReturn(responseContext);
+    when(responseContext.getResponseCode()).thenReturn("00");
+    when(responseContext.getApprovalCode()).thenReturn("123");
+    IsoMessage reply = new IsoMessage();
+    doAnswer(invocation -> {
+      Consumer<IsoMessage> populate = invocation.getArgument(3);
+      populate.accept(reply);
+      return null;
+    }).when(isoResponseSender)
+        .sendResponseWithObservation(eq(participantCtx), eq("00"), isNull(), any());
+
+    strategy.handleResponse(participantCtx);
+
+    verify(isoResponseSender, never()).sendResponseWithObservation(eq(participantCtx), eq("96"), any());
+    assertThat(IsoFieldHelper.getField(reply, 38)).isEqualTo("000123");
+    assertThat(IsoFieldHelper.getField(reply, 39)).isEqualTo("00");
   }
 
   @Test

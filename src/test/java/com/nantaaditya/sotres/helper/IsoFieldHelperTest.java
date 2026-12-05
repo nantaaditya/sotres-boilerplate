@@ -1,11 +1,14 @@
 package com.nantaaditya.sotres.helper;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.Mockito.when;
 
+import com.nantaaditya.sotres.support.LogCapture;
 import com.solab.iso8583.IsoMessage;
 import com.solab.iso8583.IsoType;
 import com.solab.iso8583.IsoValue;
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
@@ -14,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -280,4 +284,48 @@ class IsoFieldHelperTest {
     }
   }
 
+  @Nested
+  @DisplayName("setApprovalCode")
+  class ApprovalCode {
+
+    private final IsoMessage reply = new IsoMessage();
+
+    @ParameterizedTest
+    @CsvSource({
+        "1,          000001",
+        "123,        000123",
+        "12345,      012345",
+        "123456,     123456",
+        "1234567890, 567890"
+    })
+    @DisplayName("fills DE38 with six characters, padding a short code and keeping the end of a long one")
+    void setApprovalCode_anyLength_fillsSixCharacters(String approvalCode, String expected) {
+      IsoFieldHelper.setApprovalCode(reply, approvalCode);
+
+      assertThat(IsoFieldHelper.getField(reply, 38)).isEqualTo(expected);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "   ", "        "})
+    @DisplayName("fills DE38 with zeros and warns with the RRN when the code is blank")
+    void setApprovalCode_blank_fillsZerosAndWarns(String approvalCode) {
+      reply.setField(37, IsoType.ALPHA.value("rrn000000038", 12));
+
+      try (LogCapture logs = LogCapture.start()) {
+        IsoFieldHelper.setApprovalCode(reply, approvalCode);
+
+        assertThat(IsoFieldHelper.getField(reply, 38)).isEqualTo("000000");
+        await().atMost(Duration.ofSeconds(2)).untilAsserted(() ->
+            assertThat(logs.warnings()).anyMatch(warning -> warning.contains("rrn000000038")));
+      }
+    }
+
+    @Test
+    @DisplayName("leaves DE38 untouched when there is no approval code")
+    void setApprovalCode_null_leavesFieldUnset() {
+      IsoFieldHelper.setApprovalCode(reply, null);
+
+      assertThat(reply.hasField(38)).isFalse();
+    }
+  }
 }

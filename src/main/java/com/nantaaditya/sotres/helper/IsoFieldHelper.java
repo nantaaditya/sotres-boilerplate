@@ -15,6 +15,8 @@ import org.apache.commons.lang3.StringUtils;
 @Log4j2
 public class IsoFieldHelper {
 
+  private static final int APPROVAL_CODE_LENGTH = 6;
+
   private IsoFieldHelper() { }
 
   public static String getMTI(int type) {
@@ -188,9 +190,21 @@ public class IsoFieldHelper {
     }
   }
 
+  /**
+   * DE38 is exactly six characters: a shorter code is padded with zeros on the left, a longer one
+   * keeps its last six, and a blank one becomes all zeros. No approval code leaves DE38 untouched.
+   */
   public static void setApprovalCode(IsoMessage isoMessage, String approvalCode) {
-    Optional.ofNullable(approvalCode)
-        .ifPresent(code -> isoMessage.setField(38, IsoType.ALPHA.value(substring(code,code.length() - 6), 6)));
+    Optional.ofNullable(approvalCode).ifPresent(code -> {
+      if (code.isBlank()) {
+        log.warn(AppLogMessage.message("#IsoField - blank approval code, DE38 filled with zeros for RRN {}",
+            getField(isoMessage, 37)));
+      }
+      String de38 = StringUtils.right(
+          StringUtils.leftPad(StringUtils.defaultIfBlank(code, ""), APPROVAL_CODE_LENGTH, '0'),
+          APPROVAL_CODE_LENGTH);
+      isoMessage.setField(38, IsoType.ALPHA.value(de38, APPROVAL_CODE_LENGTH));
+    });
   }
 
   public static String getIsoFeature(IsoMessage isoMessage) {
