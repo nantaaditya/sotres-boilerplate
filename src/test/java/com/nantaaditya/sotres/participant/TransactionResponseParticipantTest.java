@@ -8,6 +8,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.nantaaditya.sotres.helper.CorrelationRegistry;
@@ -152,6 +153,30 @@ class TransactionResponseParticipantTest {
     void applies_responseRegistryAndMatchingSelector_returnsTrue() {
       when(msg.getType()).thenReturn(528); // 0x0210 → selector "21.00-QR"
       when(clientProperties.getRegistryType()).thenReturn(RegistryType.RESPONSE);
+
+      assertThat(participant.applies(msg)).isTrue();
+    }
+
+    @Test
+    @DisplayName("ignores a network message without reading any configuration")
+    void applies_networkMessage_readsNoConfiguration() {
+      when(msg.getType()).thenReturn(0x800);
+      lenient().when(systemPropertiesService.getProperty(
+              ConfigGroup.CURRENCY_FRACTIONS, ConfigGroup.CURRENCY_FRACTIONS.getPropertyId()))
+          .thenReturn("360:two");
+
+      assertThat(participant.applies(msg)).isFalse();
+      verifyNoInteractions(systemPropertiesService);
+    }
+
+    @Test
+    @DisplayName("matches on the selector alone, whatever the currency configuration holds")
+    void applies_unreadableCurrencyConfiguration_stillMatches() {
+      when(msg.getType()).thenReturn(0x210);
+      when(clientProperties.getRegistryType()).thenReturn(RegistryType.RESPONSE);
+      lenient().when(systemPropertiesService.getProperty(
+              ConfigGroup.CURRENCY_FRACTIONS, ConfigGroup.CURRENCY_FRACTIONS.getPropertyId()))
+          .thenReturn("360:two");
 
       assertThat(participant.applies(msg)).isTrue();
     }

@@ -7,14 +7,12 @@ import com.nantaaditya.sotres.helper.IsoMessageLoggerHelper;
 import com.nantaaditya.sotres.helper.IsoObservationContext;
 import com.nantaaditya.sotres.helper.IsoResponseSender;
 import com.nantaaditya.sotres.helper.ObservationHelper;
-import com.nantaaditya.sotres.helper.RequestContextHelper;
 import com.nantaaditya.sotres.helper.TracerHelper;
 import com.nantaaditya.sotres.model.constant.ConfigGroup;
 import com.nantaaditya.sotres.model.constant.IsoCallbackConstant;
 import com.nantaaditya.sotres.model.constant.IsoCategory;
 import com.nantaaditya.sotres.model.constant.IsoResponseCode;
 import com.nantaaditya.sotres.model.constant.RegistryType;
-import com.nantaaditya.sotres.model.dto.RequestContext;
 import com.nantaaditya.sotres.model.logger.AppLogMessage;
 import com.nantaaditya.sotres.properties.ClientProperties;
 import com.nantaaditya.sotres.service.internal.SystemPropertiesService;
@@ -92,12 +90,11 @@ public class TransactionResponseParticipant
 
   /**
    * Handle non-network messages when response-registry mode is enabled and the selector is
-   * eligible.
+   * eligible. Runs on the event loop for every inbound message, so it derives the selector only.
    */
   @Override
   public boolean applies(@NotNull IsoMessage isoMessage) {
-    RequestContext requestContext = RequestContextHelper.create(isoMessage, systemPropertiesService, null);
-    return !MTIS.contains(isoMessage.getType()) && isResponseRegistryEnabled(requestContext);
+    return !MTIS.contains(isoMessage.getType()) && isResponseRegistryEnabled(isoMessage);
   }
 
   @Override
@@ -188,10 +185,10 @@ public class TransactionResponseParticipant
     span.end();
   }
 
-  private boolean isResponseRegistryEnabled(RequestContext requestContext) {
+  private boolean isResponseRegistryEnabled(IsoMessage isoMessage) {
     // read per message, not snapshotted in the constructor, which runs before the config cache is warm
     return RegistryType.RESPONSE == clientProperties.getRegistryType()
         && ConfigGroup.getList(systemPropertiesService, ConfigGroup.REGISTRY_RESPONSE_SELECTOR)
-            .contains(requestContext.getSelector());
+            .contains(IsoFieldHelper.createSelector(isoMessage));
   }
 }
