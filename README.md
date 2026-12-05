@@ -120,7 +120,7 @@ When `RestSenderRetryListener` exhausts the retry budget for an outbound call, i
 
 ![](.diagram/sotres_outbound_callback.png)
 
-Covered end-to-end by `CallbackModeE2eTest` (asserts no second ISO message is written back to the switch for the correlated reply) and at the unit level by `IsoFieldHelperTest.SendResponseWithObservation`, `RequestContextHelperTest`, and `EnhancedIsoClientTest.PipelineWiring` (locks in the handler ordering).
+Covered end-to-end by `CallbackModeE2eTest` (asserts no second ISO message is written back to the switch for the correlated reply) and at the unit level by `IsoResponseSenderTest.SendResponseWithObservation`, `RequestContextHelperTest`, and `EnhancedIsoClientTest.PipelineWiring` (locks in the handler ordering).
 
 #### 3. Outbound RESPONSE mode
 
@@ -192,8 +192,8 @@ supports one instance per ISO server.
 
 ### Transaction rules
 
-An inbound transaction request without a numeric DE4, or without a product indicator (`PI`) in DE48,
-is answered with DE39 `30`. No ISO reply is sent when the downstream call times out, or when it
+An inbound transaction request without a numeric DE4, without a product indicator (`PI`) in DE48, or
+with a DE28 that is not `C` or `D` followed by eight digits, is answered with DE39 `30`. No ISO reply is sent when the downstream call times out, or when it
 returns a response code listed in `system_properties` (`response` / `silent_codes`).
 
 **`GET /internal-api/network/sign-on`**
