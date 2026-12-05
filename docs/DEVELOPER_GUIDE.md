@@ -44,6 +44,7 @@ transformed by JSLT, POSTed to a REST backend, and the REST reply is converted b
                                          • build RequestContext, compute selector
                                          • start Observation `iso.message` + span
                                          • not signed on → DE39 91, stop here
+                                         • request without numeric DE4 or DE48 PI → DE39 30, stop here
                                          • hand off ─────────────┐
                                     ─────────────────────────────┼────────────────────
                                     virtual thread (isoTransactionAsyncTaskExecutor)
@@ -341,6 +342,7 @@ parsers: `getList` (comma-separated) and `getMap` (`key:value,key:value`).
 | `CURRENCY_FRACTIONS` | `currency` / `fractions` | `360:2,840:2` (ISO 4217 numeric : decimals) | `RequestContextHelper.createTransaction` | every request — hot-reloadable |
 | `PATH_MAPPING` | `endpoint_path` / `mapping` | `<selector>:<path>,…` | `TransactionClient.getPath` | every request — hot-reloadable |
 | `RESPONSE_MAPPING` | `response` / `incoming_outgoing_mapping` | `<downstreamCode>:<isoDE39>,…` | `RestProtocolStrategy.mappingResponseCode` | every response — hot-reloadable |
+| `SILENT_RESPONSE_CODE` | `response` / `silent_codes` | `68,Q1` (downstream codes, as received) | `RestProtocolStrategy.handleResponse` | every response — hot-reloadable via either `response` group |
 | `REGISTRY_CALLBACK_SELECTOR` | `registry` / `callback_selector` | `sel1,sel2,…` | `IsoCallbackResponseHandler` | every inbound message — hot-reloadable |
 | `REGISTRY_RESPONSE_SELECTOR` | `registry` / `response_selector` | `sel1,sel2,…` | both participants | every inbound message — hot-reloadable |
 | `ACQUIRERS` | `acquirers` / `acquirers` | free-form | **nothing in `src/main`** | extension point only |
@@ -447,10 +449,10 @@ Everything that stores a selector string must move together:
   contain `21.xx-…` and `IsoFeatureConstant` has separate `requests`/`responses` sets.
 - **The correlation ID is a different thing.** `IsoFieldHelper.getCorrelationId` is `PI.DE3[0..2]|STAN-RRN-DE7`. Changing the selector does not change it,
   and a reply must echo DE3/7/11/37/48-PI of its request or it will be an `ORPHAN` ([§8](#8-response-mode-vs-callback-mode)).
-- **DE48 is assumed present.** `RequestContext.getAdditionalDataMap()` calls `unpackTLV(additionalData, 2, 2)`, which does not null-check; reading
-  the code, a non-network message without DE48 would throw while the `RequestContext` is built on the event loop (inferred from code, not
-  covered by a test). `getCorrelationId` *does* handle a missing DE48. If your packager can omit DE48, null-guard `getAdditionalDataMap`.
-- **Malformed TLV also throws** (`Integer.parseInt` / `substring` in `unpackTLV`). Validate at the boundary if the switch is not trusted.
+- **A transaction must carry a numeric DE4 and a DE48 TLV with a `PI` tag.** An inbound request without them is answered DE39 `30`, and
+  `EnhancedIsoClient.send`/`sendWithCallback` throw `IllegalArgumentException` for an outbound one without `PI`. Network messages are exempt.
+  Replies are never refused: without DE4 their `RequestContext` carries no amounts.
+- **Malformed TLV still throws from `RequestContext.getAdditionalDataMap()`** (`unpackTLV`). Selector and correlation ID treat it as "no `PI`".
 
 ---
 
@@ -750,6 +752,8 @@ so inactive strategies are not instantiated.
 | connect/read timeout (cause chain contains `ReadTimeoutException`, `TimeoutException`, `HttpTimeoutException`, `SocketTimeoutException`) | **no ISO reply** | the backend may have processed it; guessing a decline would risk a double settlement — the acquirer drives the reversal |
 | other `TransactionException` | DE39 `96` | |
 | anything else | logged, no reply | |
+| downstream answered with a code listed in `SILENT_RESPONSE_CODE` (`handleResponse`) | **no ISO reply**, `populateResponse` is skipped | the issuer's outcome is not final; the acquirer drives the reversal |
+| processing the downstream answer throws (`handleResponse`) | DE39 `96` | |
 
 ### 10.1 Example — a SOAP strategy
 

@@ -42,6 +42,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import lombok.extern.log4j.Log4j2;
+import org.apache.commons.lang3.StringUtils;
 import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Lazy;
@@ -147,8 +148,9 @@ public class TransactionProcessorParticipant
         return true;
       }
 
-      if (isBlockedWhileSignedOff(isoMessage)) {
-        rejectWhileSignedOff(ctx, isoMessage, requestContext, observation, span);
+      Optional<IsoResponseCode> refusal = findRefusal(isoMessage);
+      if (refusal.isPresent()) {
+        refuse(ctx, isoMessage, requestContext, observation, span, refusal.get());
         return false;
       }
 
@@ -172,21 +174,28 @@ public class TransactionProcessorParticipant
     return false;
   }
 
-  // responses still pass: what we sent before signing off may already have been processed
-  private boolean isBlockedWhileSignedOff(IsoMessage isoMessage) {
-    return !healthCheckHelper.isSignedOn() && IsoFieldHelper.isMTIRequest(isoMessage.getType());
+  // only requests are refused: replies still pass, what we sent may already have been processed
+  private Optional<IsoResponseCode> findRefusal(IsoMessage isoMessage) {
+    if (!IsoFieldHelper.isMTIRequest(isoMessage.getType())) {
+      return Optional.empty();
+    }
+    if (!healthCheckHelper.isSignedOn()) {
+      return Optional.of(IsoResponseCode.LINK_DOWN);
+    }
+    boolean complete = StringUtils.isNumeric(IsoFieldHelper.getField(isoMessage, 4))
+        && IsoFieldHelper.hasProductIndicator(isoMessage);
+    return complete ? Optional.empty() : Optional.of(IsoResponseCode.FORMAT_ERROR);
   }
 
-  private void rejectWhileSignedOff(ChannelHandlerContext ctx, IsoMessage isoMessage,
-      RequestContext requestContext, Observation observation, Span span) {
+  private void refuse(ChannelHandlerContext ctx, IsoMessage isoMessage,
+      RequestContext requestContext, Observation observation, Span span, IsoResponseCode code) {
 
-    log.warn(AppLogMessage.message("#Transaction - not signed on, rejecting RRN {}",
-        IsoFieldHelper.getField(isoMessage, 37)));
+    log.warn(AppLogMessage.message("#Transaction - refusing RRN {} with {}",
+        IsoFieldHelper.getField(isoMessage, 37), code));
     isoMessageLoggerHelper.logIsoMessage(isoMessage, IsoMessageLoggerHelper.INCOMING_ISO);
     ParticipantContext participantContext = new ParticipantContext();
     participantContext.onUpdate(ctx, isoMessage, null, requestContext, observation);
-    isoResponseSender.sendResponseWithObservation(
-        participantContext, IsoResponseCode.LINK_DOWN.getCode(), null);
+    isoResponseSender.sendResponseWithObservation(participantContext, code.getCode(), null);
     observation.stop();
     span.end();
   }

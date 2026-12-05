@@ -10,6 +10,8 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import com.nantaaditya.sotres.model.constant.ConfigGroup;
 import static org.mockito.Mockito.when;
 
 import com.nantaaditya.sotres.client.TransactionClient;
@@ -126,6 +128,35 @@ class RestProtocolStrategyTest {
     verify(isoResponseSender).sendResponseWithObservation(eq(participantCtx), eq("96"), isNull(),
         any(Consumer.class));
     verify(observation, never()).stop();
+  }
+
+  @Test
+  @DisplayName("handleResponse sends nothing for an issuer code configured as silent")
+  void handleResponse_withSilentIssuerCode_sendsNothing() {
+    when(systemPropertiesService.getProperty(ConfigGroup.SILENT_RESPONSE_CODE, "silent_codes"))
+        .thenReturn("68,Q1");
+    when(participantCtx.getResponseContext()).thenReturn(responseContext);
+    when(responseContext.getResponseCode()).thenReturn("Q1");
+
+    strategy.handleResponse(participantCtx);
+
+    verifyNoInteractions(isoResponseSender);
+    verify(transactionHandler, never()).populateResponse(any());
+  }
+
+  @Test
+  @DisplayName("handleResponse still answers an issuer code that is not configured as silent")
+  void handleResponse_withOtherIssuerCode_stillAnswers() {
+    lenient().when(
+            systemPropertiesService.getProperty(ConfigGroup.SILENT_RESPONSE_CODE, "silent_codes"))
+        .thenReturn("68");
+    when(participantCtx.getResponseContext()).thenReturn(responseContext);
+    when(responseContext.getResponseCode()).thenReturn("00");
+
+    strategy.handleResponse(participantCtx);
+
+    verify(isoResponseSender).sendResponseWithObservation(eq(participantCtx), eq("96"), isNull(),
+        any(Consumer.class));
   }
 
   @Test

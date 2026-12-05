@@ -97,6 +97,7 @@ public class EnhancedIsoClient
     if (RegistryType.CALLBACK != this.registryType) {
       throw new IllegalStateException("callback mode not enabled (client.registry-type != CALLBACK)");
     }
+    requireProductIndicator(request);
 
     String correlationId = IsoFieldHelper.getCorrelationId(request);
     correlationRegistry.register(correlationId);
@@ -128,6 +129,7 @@ public class EnhancedIsoClient
     if (RegistryType.RESPONSE != this.registryType) {
       throw new IllegalStateException("response mode not enabled (client.registry-type != RESPONSE)");
     }
+    requireProductIndicator(request);
 
     String correlationId = IsoFieldHelper.getCorrelationId(request);
     CompletableFuture<IsoMessage> pending = correlationRegistry.register(correlationId);
@@ -188,6 +190,13 @@ public class EnhancedIsoClient
   private void requireSignedOn() {
     if (!healthCheckHelper.isSignedOn()) {
       throw new IllegalStateException("not signed on");
+    }
+  }
+
+  // without it the message cannot be routed or correlated
+  private void requireProductIndicator(IsoMessage request) {
+    if (!IsoFieldHelper.hasProductIndicator(request)) {
+      throw new IllegalArgumentException("transaction requires a product indicator (PI) in DE48");
     }
   }
 

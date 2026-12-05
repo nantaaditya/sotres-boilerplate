@@ -52,6 +52,7 @@ import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.Semaphore;
+import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.api.AfterEach;
@@ -321,6 +322,59 @@ class TransactionProcessorParticipantTest {
 
       verify(isoResponseSender, never())
           .sendResponseWithObservation(any(ParticipantContext.class), eq("91"), isNull());
+    }
+  }
+
+  @Nested
+  @DisplayName("onMessage — incomplete transaction request")
+  class IncompleteRequest {
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"      ", "12A000"})
+    @DisplayName("a missing or non-numeric DE4 is answered with 30 and goes no further")
+    @SuppressWarnings("unchecked")
+    void badAmount_isRejected(String de4) {
+      when(msg.getType()).thenReturn(0x200);
+      IsoValue<Object> amount = de4 == null ? null : isoValue(de4);
+      lenient().when(msg.getField(4)).thenReturn(amount);
+
+      assertRejectedAsFormatError();
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"not-tlv", "XX02AB", "PI00"})
+    @DisplayName("a DE48 without a product indicator is answered with 30 and goes no further")
+    @SuppressWarnings("unchecked")
+    void missingProductIndicator_isRejected(String de48) {
+      when(msg.getType()).thenReturn(0x200);
+      IsoValue<Object> additionalData = de48 == null ? null : isoValue(de48);
+      lenient().when(msg.getField(48)).thenReturn(additionalData);
+
+      assertRejectedAsFormatError();
+    }
+
+    @Test
+    @DisplayName("a reply is never answered, however incomplete")
+    @SuppressWarnings("unchecked")
+    void incompleteReply_isNotRejected() {
+      when(msg.getType()).thenReturn(0x210);
+      lenient().when(msg.getField(4)).thenReturn(null);
+
+      participant.onMessage(ctx, msg);
+
+      verify(isoResponseSender, never())
+          .sendResponseWithObservation(any(ParticipantContext.class), eq("30"), isNull());
+    }
+
+    private void assertRejectedAsFormatError() {
+      boolean result = participant.onMessage(ctx, msg);
+
+      assertThat(result).isFalse();
+      verify(isoResponseSender)
+          .sendResponseWithObservation(any(ParticipantContext.class), eq("30"), isNull());
+      verify(senderProtocolStrategy, never()).send(any(), any(), any());
     }
   }
 

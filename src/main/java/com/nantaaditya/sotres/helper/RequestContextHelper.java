@@ -90,6 +90,11 @@ public class RequestContextHelper {
     String de49 = IsoFieldHelper.getField(isoMessage, 49);
     String de28 = IsoFieldHelper.getField(isoMessage, 28);
 
+    // requests without DE4 are refused at intake; a reply without it carries no amounts
+    if (StringUtils.isBlank(de4)) {
+      return Transaction.builder().originalCurrencyCode(de49).build();
+    }
+
     double originalAmount = IsoFieldHelper.parse(de4);
     int fractionDigit = currencyFractions.getOrDefault(de49, DEFAULT_FRACTION_DIGIT);
 
@@ -97,7 +102,7 @@ public class RequestContextHelper {
     double transactionFee = 0d;
     String feeType = null;
     if (StringUtils.isNotBlank(de28)) {
-      transactionFee = IsoFieldHelper.parse(IsoFieldHelper.substring(de28, 1, de28.length() - 1));
+      transactionFee = IsoFieldHelper.parse(IsoFieldHelper.substring(de28, 1));
       feeType = IsoFieldHelper.substring(de28, 0, 1);
     }
 

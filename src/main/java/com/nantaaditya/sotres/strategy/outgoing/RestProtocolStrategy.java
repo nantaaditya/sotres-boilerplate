@@ -3,6 +3,7 @@ package com.nantaaditya.sotres.strategy.outgoing;
 import com.nantaaditya.sotres.client.TransactionClient;
 import com.nantaaditya.sotres.helper.IsoFieldHelper;
 import com.nantaaditya.sotres.helper.IsoResponseSender;
+import com.nantaaditya.sotres.helper.ObservationHelper;
 import com.nantaaditya.sotres.helper.TracerHelper;
 import com.nantaaditya.sotres.model.constant.ConfigGroup;
 import com.nantaaditya.sotres.model.constant.HeaderConstant;
@@ -86,6 +87,11 @@ public class RestProtocolStrategy implements SenderProtocolStrategy {
       if (response == null) {
         log.error(AppLogMessage.message("#Transaction - no response from host"));
         isoResponseSender.sendResponseWithObservation(ctx, IsoResponseCode.SYSTEM_MALFUNCTION.getCode(), null);
+      } else if (isSilentResponseCode(response.getResponseCode())) {
+        // decided on the issuer's own code, before mapping: the acquirer is left to reverse
+        log.warn(AppLogMessage.message("#Transaction - response code {} is configured as silent, no ISO response sent for RRN {}",
+            response.getResponseCode(), IsoFieldHelper.getField(ctx.getIsoMessage(), 37)));
+        ObservationHelper.observeResponse(ctx.getObservation(), response.getResponseCode(), null);
       } else {
         // override response before sending ISO message when necessary
         ctx.getTransactionHandler().populateResponse(ctx);
@@ -142,6 +148,11 @@ public class RestProtocolStrategy implements SenderProtocolStrategy {
       }
     }
     return false;
+  }
+
+  private boolean isSilentResponseCode(String responseCode) {
+    return ConfigGroup.getList(systemPropertiesService, ConfigGroup.SILENT_RESPONSE_CODE)
+        .contains(responseCode);
   }
 
   private String mappingResponseCode(String responseCode) {

@@ -1,6 +1,10 @@
 package com.nantaaditya.sotres.helper;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -16,7 +20,11 @@ import io.micrometer.tracing.Tracer;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.util.Attribute;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.slf4j.MDC;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -153,6 +161,53 @@ class IsoCallbackResponseHandlerTest {
 
       verify(attr).set(IsoCategory.ORPHAN);
       verify(ctx).fireChannelRead(msg);
+    }
+  }
+
+  @Nested
+  @DisplayName("channelRead0 — MDC of the event loop thread")
+  class EventLoopMdc {
+
+    @BeforeEach
+    void writeRequestIdLikeTheRealTracerHelper() {
+      doAnswer(invocation -> {
+        MDC.put("x-request-id", "000000000001");
+        return null;
+      }).when(tracerHelper).createTraceContext(msg);
+      setupNonMatchingMessage();
+      MDC.clear();
+    }
+
+    @AfterEach
+    void clearMdc() {
+      MDC.clear();
+    }
+
+    @Test
+    @DisplayName("the request id is visible downstream and gone once the message is handled")
+    void channelRead0_leavesNoRequestIdBehind() {
+      MDC.put("owner", "event-loop");
+      AtomicReference<String> seenDownstream = new AtomicReference<>();
+      doAnswer(invocation -> {
+        seenDownstream.set(MDC.get("x-request-id"));
+        return ctx;
+      }).when(ctx).fireChannelRead(msg);
+
+      handler.channelRead0(ctx, msg);
+
+      assertThat(seenDownstream).hasValue("000000000001");
+      assertThat(MDC.getCopyOfContextMap()).containsExactly(Map.entry("owner", "event-loop"));
+    }
+
+    @Test
+    @DisplayName("the request id is gone even when passing the message on throws")
+    void channelRead0_whenDownstreamThrows_leavesNoRequestIdBehind() {
+      doThrow(new IllegalStateException("downstream")).when(ctx).fireChannelRead(msg);
+
+      assertThatThrownBy(() -> handler.channelRead0(ctx, msg))
+          .isInstanceOf(IllegalStateException.class);
+
+      assertThat(MDC.get("x-request-id")).isNull();
     }
   }
 

@@ -52,7 +52,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -297,6 +301,42 @@ class EnhancedIsoClientTest {
         .thenReturn(new ParticipantPoolConfiguration(flightMs, graceMs));
     return new CorrelationRegistry(participantConfigurationProperties, new SimpleMeterRegistry(),
         new CaffeineCacheHelper(mock(CacheProperties.class)));
+  }
+
+  @Nested
+  @DisplayName("transaction without a product indicator in DE48")
+  class WithoutProductIndicator {
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"not-tlv", "XX02AB", "PI00"})
+    @DisplayName("send() rejects it before anything is registered or written")
+    void send_isRejected(String de48) {
+      when(clientProperties.getRegistryType()).thenReturn(RegistryType.RESPONSE);
+      assertRejected(de48, client -> client.send(request, Duration.ofSeconds(1)));
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"not-tlv"})
+    @DisplayName("sendWithCallback() rejects it before anything is registered or written")
+    void sendWithCallback_isRejected(String de48) {
+      when(clientProperties.getRegistryType()).thenReturn(RegistryType.CALLBACK);
+      assertRejected(de48, client -> client.sendWithCallback(request));
+    }
+
+    private void assertRejected(String de48, Consumer<TestClient> send) {
+      TestClient client = buildClient();
+      when(channel.isWritable()).thenReturn(true);
+      client.useChannel(channel);
+      when(request.getField(48)).thenReturn(de48 == null ? null : isoValue(de48));
+
+      assertThatThrownBy(() -> send.accept(client))
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessageContaining("DE48");
+      verify(correlationRegistry, never()).register(any());
+      verify(channel, never()).writeAndFlush(any());
+    }
   }
 
   @Nested

@@ -108,6 +108,15 @@ class CorrelationRegistryTest {
   class Unmatched {
 
     @Test
+    @DisplayName("a response without DE48 cannot be matched and returns ORPHAN")
+    void complete_withoutDe48_returnsOrphan() {
+      IsoMessage response = message("200000");
+      when(response.getField(48)).thenReturn(null);
+
+      assertThat(registry.complete(response)).isEqualTo(IsoCategory.ORPHAN);
+    }
+
+    @Test
     @DisplayName("complete with no prior register returns ORPHAN")
     void complete_unknownKey_returnsOrphan() {
       assertThat(registry.complete(message("200001"))).isEqualTo(IsoCategory.ORPHAN);

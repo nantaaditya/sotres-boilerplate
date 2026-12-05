@@ -19,6 +19,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -160,6 +162,30 @@ class RequestContextHelperTest {
     RequestContext context = RequestContextHelper.create(isoMessage, systemPropertiesService, null);
 
     assertThat(context.isCallbackResponse()).isFalse();
+  }
+
+  @ParameterizedTest
+  @CsvSource({"C00001000, 10.00, 110.00", "D00000250, 2.50, 97.50"})
+  @DisplayName("create reads every digit of the DE28 fee, with the decimals of the currency")
+  void create_readsTheWholeFee(String de28, BigDecimal fee, BigDecimal total) {
+    when(de28Field.toString()).thenReturn(de28);
+    lenient().when(isoMessage.getField(49)).thenReturn(mockIsoValue("360"));
+
+    RequestContext context = RequestContextHelper.create(isoMessage, systemPropertiesService, null);
+
+    assertThat(context.getTransaction().getTransactionFeeAmount()).isEqualByComparingTo(fee);
+    assertThat(context.getTransaction().getTransactionAmount()).isEqualByComparingTo(total);
+  }
+
+  @Test
+  @DisplayName("create leaves the amounts empty when DE4 is absent")
+  void create_withoutDe4_leavesAmountsEmpty() {
+    lenient().when(isoMessage.getField(4)).thenReturn(null);
+
+    RequestContext context = RequestContextHelper.create(isoMessage, systemPropertiesService, null);
+
+    assertThat(context.getTransaction().getOriginalAmount()).isNull();
+    assertThat(context.getTransaction().getTransactionAmount()).isNull();
   }
 
   @SuppressWarnings("unchecked")

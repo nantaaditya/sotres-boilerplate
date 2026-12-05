@@ -125,6 +125,10 @@ public class CorrelationRegistry {
    */
   public IsoCategory complete(IsoMessage response) {
     String correlationId = IsoFieldHelper.getCorrelationId(response);
+    if (correlationId == null) {
+      log.warn(AppLogMessage.message("#ISO - orphan response, no correlation key can be derived"));
+      return IsoCategory.ORPHAN;
+    }
     CompletableFuture<IsoMessage> future = inFlights.asMap().remove(correlationId);
 
     if (future != null && future.complete(response)) {

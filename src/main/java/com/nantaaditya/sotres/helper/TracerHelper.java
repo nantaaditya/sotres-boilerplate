@@ -112,10 +112,15 @@ public class TracerHelper {
 
   /** Restores the calling thread's MDC to what {@link #startIsoObservation} captured. */
   public void restoreCallerMdc(IsoObservationContext context) {
-    if (context.callerMdc() == null) {
+    restoreMdc(context.callerMdc());
+  }
+
+  /** Puts back an MDC snapshot taken with {@link MDC#getCopyOfContextMap()}, null included. */
+  public static void restoreMdc(Map<String, String> snapshot) {
+    if (snapshot == null) {
       MDC.clear();
     } else {
-      MDC.setContextMap(context.callerMdc());
+      MDC.setContextMap(snapshot);
     }
   }
 }

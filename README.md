@@ -190,6 +190,12 @@ sign-on request from the host lifts it. A restart does not remember it. A sign-o
 already signed on is sent once, and a decline leaves the approved session in place. The gateway
 supports one instance per ISO server.
 
+### Transaction rules
+
+An inbound transaction request without a numeric DE4, or without a product indicator (`PI`) in DE48,
+is answered with DE39 `30`. No ISO reply is sent when the downstream call times out, or when it
+returns a response code listed in `system_properties` (`response` / `silent_codes`).
+
 **`GET /internal-api/network/sign-on`**
 Initiates the ISO 8583 sign-on handshake with the upstream host.
 
