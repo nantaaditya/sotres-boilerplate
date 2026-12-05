@@ -109,7 +109,7 @@ class CoreConfigurationTest {
   @Test
   @DisplayName("interrupted while connecting: fails startup and leaves no event loop running")
   void client_interrupted_failsAndReleasesThreads() {
-    Set<Thread> before = eventLoopThreads();
+    Set<String> before = eventLoopGroups();
     CoreConfiguration configuration = configurationFor(UNANSWERED_HOST, 9);
     Thread.currentThread().interrupt();
 
@@ -118,12 +118,16 @@ class CoreConfigurationTest {
     assertThat(thrown).isInstanceOf(InterruptedException.class);
     assertThat(Thread.interrupted()).isTrue();
     await().atMost(Duration.ofSeconds(20))
-        .untilAsserted(() -> assertThat(before).containsAll(eventLoopThreads()));
+        .untilAsserted(() -> assertThat(before).containsAll(eventLoopGroups()));
   }
 
-  private static Set<Thread> eventLoopThreads() {
+  // groups, not threads: cached Spring contexts of other tests in this JVM keep their own clients,
+  // whose existing groups may start another thread at any moment
+  private static Set<String> eventLoopGroups() {
     return Thread.getAllStackTraces().keySet().stream()
-        .filter(thread -> thread.getName().startsWith("nioEventLoopGroup"))
+        .map(Thread::getName)
+        .filter(name -> name.startsWith("nioEventLoopGroup-"))
+        .map(name -> name.substring(0, name.lastIndexOf('-')))
         .collect(Collectors.toSet());
   }
 
