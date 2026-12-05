@@ -189,6 +189,6 @@ public class RequestContext {
   // TODO: change this mapping
   @Transient
   public String getSelector() {
-    return IsoFieldHelper.createSelector(mti, processingCode, getAdditionalDataMap());
+    return IsoFieldHelper.createSelector(mti, processingCode, IsoFieldHelper.selectorData(additionalData));
   }
 }

@@ -59,6 +59,9 @@ public class IsoFieldHelper {
 
   public static Map<String, String> unpackTLV(String raw, int tagLength, int lengthSize) {
     Map<String, String> tlv = new LinkedHashMap<>();
+    if (raw == null) {
+      return tlv;
+    }
     int i = 0;
     while (i < raw.length()) {
       String tag = raw.substring(i, i + tagLength);
@@ -120,8 +123,21 @@ public class IsoFieldHelper {
     return createSelector(
         getMTI(isoMessage.getType()),
         getField(isoMessage, 3),
-        unpackTLV(getField(isoMessage, 48), 2, 2)
+        selectorData(getField(isoMessage, 48))
     );
+  }
+
+  /**
+   * DE48 as far as routing needs it. It is optional, and network messages carry data there that is
+   * not TLV, so an unreadable value means "no product indicator" and must not drop the message.
+   */
+  public static Map<String, String> selectorData(String de48) {
+    try {
+      return unpackTLV(de48, 2, 2);
+    } catch (IllegalArgumentException | IndexOutOfBoundsException e) {
+      log.debug(AppLogMessage.message("#Selector - DE48 is not TLV, ignored").error(e));
+      return Map.of();
+    }
   }
 
   public static String createSelector(String mti, String processingCode, Map<String, String> tlv) {
