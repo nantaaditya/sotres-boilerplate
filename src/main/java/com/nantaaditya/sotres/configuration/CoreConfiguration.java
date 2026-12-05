@@ -67,10 +67,13 @@ public class CoreConfiguration {
       log.info(AppLogMessage.message("#Channel - connecting to server"));
       client.init();
       client.connect();
+    } catch (InterruptedException e) {
+      log.error(AppLogMessage.message("#Channel - interrupted while connecting to server").error(e));
+      Thread.currentThread().interrupt();
+      throw e;
     } catch (Exception e) {
       log.error(AppLogMessage.message("#Channel - can't connect to server").error(e));
-      Thread.currentThread().interrupt();
-      throw new InterruptedException(e.getMessage());
+      throw new IllegalStateException("can't connect to ISO8583 server %s:%d".formatted(host, port), e);
     }
 
     log.info(AppLogMessage.message("#Channel - connected to server"));
