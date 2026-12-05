@@ -18,7 +18,7 @@ Reading a message was spread over `IsoFieldHelper`, `RequestContextHelper`, `Req
 | Ticket | Problem before this change | Consequence |
 |--------|----------------------------|-------------|
 | - | An approval code of one to five characters threw while DE38 was built | A transaction that succeeded downstream was answered `96` |
-| - | An unreadable DE28 was not detected: a value that did not parse counted as practically zero, and any sign letter other than `C` or `c` counted as a debit | Wrong fee and total amount, without the request being refused |
+| - | No validity rule was defined for DE28 | The amounts sent downstream could differ from what the message meant |
 | - | Two handlers could claim the same selector | Which one ran depended on bean order, without a warning |
 | - | Matching a message against the response registry built the whole `RequestContext` | Work, and a possible exception, on the event loop for every inbound message |
 | - | `getInvoice()` threw on a DE123 shorter than 20 characters | Code reading the invoice failed on a variable length field |
@@ -44,12 +44,12 @@ Eight decisions were made. Reasons and alternatives are in *Options Considered*.
 | # | Ticket | Decision | Summary |
 |---|--------|----------|---------|
 | **D1** | - | One module reads a message | `IsoFields` is a view with a named accessor per data element and the rules built on them. `AdditionalData` (DE48) and `IsoSelector` hold what `RequestContext` also needs, so it no longer imports a field helper. **Breaking change**, see below |
-| **D2** | - | DE38 is always six characters | A shorter approval code is padded with zeros on the left, a longer one keeps its last six, a blank one becomes `000000` with a `WARN` carrying the RRN, and no approval code leaves DE38 untouched |
-| **D3** | - | DE28 is `C` or `D` followed by exactly eight digits | A request with any other DE28, including an empty, blank or lowercase one, is refused with DE39 `30`. A reply is never refused: it is processed without the fee and a `WARN` is logged |
+| **D2** | - | DE38 is always six characters | A shorter approval code is padded with zeros on the left, a longer one keeps its last six, a blank one becomes `000000` with a `WARN` carrying the RRN, and no approval code leaves DE38 untouched. This applies whatever the response code, declines included |
+| **D3** | - | DE28 is `C` or `D` followed by exactly eight digits | A request with any other DE28, including an empty, blank or lowercase one, is refused with DE39 `30`. A reply is never refused: when it carries DE4 it is processed without the fee and a `WARN` is logged |
 | **D4** | - | One selector has one handler | The application fails to start when two handlers report the same selector, naming both |
 | **D5** | - | Response registry matching derives only the selector | The MTI is checked first and no `RequestContext` is built there |
 | **D6** | - | Amounts are computed in `BigDecimal`, and only digits are an amount | A reply whose DE4 is not all digits, including forms a Java number parser accepts, counts as zero. A reply without DE4 still carries no amounts |
-| **D7** | - | A short DE123 is read as far as it goes | The first ten characters are the invoice number, the next ten the original invoice number, and what lies beyond the end is absent (`null`) |
+| **D7** | - | A short DE123 is read as far as it goes | The first ten characters are the invoice number, the next ten the original invoice number, and what lies beyond the end is absent (`null`). A blank value is split the same way, where it used to be returned whole in both parts |
 | **D8** | - | DE48 has one parser with two ways of failing | `AdditionalData.parse` throws, for callers that need the content. `tagsOrEmpty` reads an unparsable value as no tags, for routing. Parsing is all or nothing and nothing is cached |
 
 ### Breaking change in `IsoFieldHelper`
@@ -105,7 +105,7 @@ The TLV tag and length sizes are no longer arguments: DE48 is the only user and 
 |---|-----------------|-------------------|
 | P1 | The rules for a missing or unreadable field are in one place, with named data elements | D1, D8 |
 | P2 | A short approval code reaches the host instead of turning a success into `96` | D2 |
-| P3 | A request with an unreadable fee can no longer be forwarded with a wrong amount | D3 |
+| P3 | A request whose fee cannot be read is refused instead of forwarded | D3 |
 | P4 | An ambiguous selector is found at deployment | D4 |
 | P5 | Less work and one failure path fewer on the event loop | D5 |
 | P6 | The JSON sent downstream, the selector, the correlation id and the amounts are pinned by tests written before the module was introduced and left unchanged by it | D1, D6, D8 |
@@ -118,7 +118,7 @@ The TLV tag and length sizes are no longer arguments: DE48 is the only user and 
 | N2 | A data element without an accessor in `IsoFields` needs one added | D1 |
 | N3 | Requests, including reversals and advices, with a DE28 that was tolerated before are now refused | D3 |
 | N4 | A deployment with two handlers on one selector no longer starts | D4 |
-| N5 | A reply with a non-digit DE4 is computed from an amount of zero, so only a readable fee remains in the total | D6 |
+| N5 | A reply whose DE4 is not all digits is treated as having no readable amount | D6 |
 
 ### Known limitations
 
@@ -139,9 +139,10 @@ The TLV tag and length sizes are no longer arguments: DE48 is the only user and 
 
 | # | Action | Owner | Reason |
 |---|--------|-------|--------|
-| 1 | Confirm against real host messages that DE28, whenever present, is nine characters: `C` or `D` followed by eight digits, including on `0400` and `0420` | Dev | A refused reversal leaves the customer's money unreturned (D3) |
+| 1 | Confirm against real host messages that DE28, whenever present, is nine characters: `C` or `D` followed by eight digits, including on `0420` | Dev | A refused reversal leaves the customer's money unreturned (D3) |
 | 2 | Check that no two handlers report the same selector | Dev | The application would not start (D4) |
 | 3 | Update derived code that uses the removed methods | Dev | Breaking change (D1) |
+| 4 | Confirm with the acquirer that `000000` in DE38 on a decline is not read as an authorization | Dev | A blank approval code used to leave DE38 as spaces (D2) |
 
 ---
 
@@ -150,7 +151,7 @@ The TLV tag and length sizes are no longer arguments: DE48 is the only user and 
 | Item | Value |
 |------|-------|
 | **Review on** | 2027-03-05 (proposed) |
-| **Triggers for an earlier review** | DE39 `30` answers to requests carrying DE28; the `DE28 is not C or D` warning on replies; the `failed to parse` error on DE4; blank approval code warnings; a second outgoing protocol or message format |
+| **Triggers for an earlier review** | DE39 `30` answers to requests carrying DE28; the `DE28 is not C or D` warning (for a request it is logged just before the refusal); the `failed to parse` error on DE4; blank approval code warnings; a second outgoing protocol or message format |
 | **Open questions** | Does the host ever send an empty or lowercase DE28? Does any reply from the host carry a DE4 that is not all digits? |
 
 ---

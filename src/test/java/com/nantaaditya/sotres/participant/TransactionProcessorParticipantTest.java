@@ -403,32 +403,48 @@ class TransactionProcessorParticipantTest {
       assertRejectedAsFormatError();
     }
 
+    @Test
+    @DisplayName("a reversal advice with an unreadable DE28 is answered with 30")
+    @SuppressWarnings("unchecked")
+    void unreadableFeeOnAdvice_isRejected() {
+      when(msg.getType()).thenReturn(0x420);
+      IsoValue<Object> fee = isoValue("X00000100");
+      lenient().when(msg.getField(28)).thenReturn(fee);
+
+      assertRejectedAsFormatError();
+    }
+
     @ParameterizedTest
     @NullSource
     @ValueSource(strings = {"C00000100", "D00000100"})
-    @DisplayName("an absent or well formed DE28 is not refused")
+    @DisplayName("a request with an absent or well formed DE28 is sent downstream")
     @SuppressWarnings("unchecked")
-    void readableFee_isNotRejected(String de28) {
+    void readableFee_isSentDownstream(String de28) {
       when(msg.getType()).thenReturn(0x200);
       IsoValue<Object> fee = de28 == null ? null : isoValue(de28);
       lenient().when(msg.getField(28)).thenReturn(fee);
 
-      participant.onMessage(ctx, msg);
-
-      verify(isoResponseSender, never())
-          .sendResponseWithObservation(any(ParticipantContext.class), eq("30"), isNull());
+      assertSentDownstream("20.00-QR");
     }
 
     @Test
-    @DisplayName("a reply with an unreadable DE28 is not refused")
+    @DisplayName("a reply with an unreadable DE28 is sent downstream")
     @SuppressWarnings("unchecked")
-    void replyWithUnreadableFee_isNotRejected() {
+    void replyWithUnreadableFee_isSentDownstream() {
       when(msg.getType()).thenReturn(0x210);
       IsoValue<Object> fee = isoValue("X00000100");
       lenient().when(msg.getField(28)).thenReturn(fee);
 
-      participant.onMessage(ctx, msg);
+      assertSentDownstream("21.00-QR");
+    }
 
+    private void assertSentDownstream(String selector) {
+      when(routableHandler.getSelectors()).thenReturn(Set.of(selector));
+      when(routableHandler.execute(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+      buildParticipant(List.of(routableHandler), new Semaphore(1)).onMessage(ctx, msg);
+
+      verify(senderProtocolStrategy).send(any(), any(), any());
       verify(isoResponseSender, never())
           .sendResponseWithObservation(any(ParticipantContext.class), eq("30"), isNull());
     }

@@ -51,4 +51,14 @@ class RequestContextTest {
 
     assertThat(context.getInvoice()).isEqualTo(new RequestContext.Invoice(first, original));
   }
+
+  @Test
+  @DisplayName("getInvoice: a blank invoiceNo is split like any other value")
+  void getInvoice_blankInvoiceNo_isSplit() {
+    RequestContext shortBlank = RequestContext.builder().invoiceNo(" ".repeat(5)).build();
+    RequestContext longBlank = RequestContext.builder().invoiceNo(" ".repeat(12)).build();
+
+    assertThat(shortBlank.getInvoice()).isEqualTo(new RequestContext.Invoice(" ".repeat(5), null));
+    assertThat(longBlank.getInvoice()).isEqualTo(new RequestContext.Invoice(" ".repeat(10), "  "));
+  }
 }
