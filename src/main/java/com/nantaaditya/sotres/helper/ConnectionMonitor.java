@@ -1,14 +1,20 @@
 package com.nantaaditya.sotres.helper;
 
+import com.nantaaditya.sotres.model.constant.NetworkInformationCode;
 import com.nantaaditya.sotres.model.logger.AppLogMessage;
 import com.nantaaditya.sotres.properties.IsoMessageProperties;
+import com.solab.iso8583.IsoMessage;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelDuplexHandler;
 import io.netty.channel.ChannelFutureListener;
 import io.netty.channel.ChannelHandler;
 import io.netty.channel.ChannelHandlerContext;
+import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.ChannelPromise;
+import io.netty.handler.timeout.IdleStateEvent;
+import io.netty.handler.timeout.IdleStateHandler;
 import java.net.SocketAddress;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.log4j.Log4j2;
@@ -25,6 +31,8 @@ public class ConnectionMonitor {
 
   private final SignOnManager signOnManager;
   private final IsoMessageProperties isoMessageProperties;
+  private final MessageFactoryHelper messageFactoryHelper;
+  private final IsoMessageLoggerHelper isoMessageLoggerHelper;
 
   // consecutive failures, reset once a connection is established
   private final AtomicInteger failedAttempts = new AtomicInteger();
@@ -49,6 +57,27 @@ public class ConnectionMonitor {
       public void channelInactive(ChannelHandlerContext ctx) {
         onDisconnected(ctx.channel());
         ctx.fireChannelInactive();
+      }
+    };
+  }
+
+  /** Reports a connection on which nothing was read or written for the idle timeout. */
+  public ChannelHandler createIdleTimer() {
+    return new IdleStateHandler(0, 0, isoMessageProperties.network().idleTimeout(), TimeUnit.MILLISECONDS);
+  }
+
+  /** Keeps a silent connection alive with an echo; its reply is not tracked. */
+  public ChannelHandler createIdleHandler() {
+    return new ChannelInboundHandlerAdapter() {
+      @Override
+      public void userEventTriggered(ChannelHandlerContext ctx, Object event) {
+        if (!(event instanceof IdleStateEvent)) {
+          ctx.fireUserEventTriggered(event);
+          return;
+        }
+        IsoMessage echo = NetworkMessageHelper.create(messageFactoryHelper, NetworkInformationCode.ECHO);
+        isoMessageLoggerHelper.logIsoMessage(echo, IsoMessageLoggerHelper.OUTGOING_ISO);
+        ctx.writeAndFlush(echo);
       }
     };
   }

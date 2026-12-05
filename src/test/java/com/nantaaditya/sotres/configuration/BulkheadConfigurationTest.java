@@ -106,7 +106,7 @@ class BulkheadConfigurationTest {
   }
 
   private AsyncConfiguration asyncConfig(int maxPoolSize, int queueCapacity) {
-    return new AsyncConfiguration(5, maxPoolSize, queueCapacity, 30, "test-", false,
+    return new AsyncConfiguration(5, maxPoolSize, queueCapacity, 30_000, "test-", false,
         RejectionPolicy.ABORT);
   }
 }

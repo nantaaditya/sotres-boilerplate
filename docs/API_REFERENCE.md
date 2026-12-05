@@ -264,12 +264,17 @@ logged, never surfaced back to the caller.
 **Note:** Same fire-and-forget caveat as Sign-On — `sendSignOff` is `@Async`, so `200`/`data: true`
 only confirms the request was accepted.
 
+**Effect:** the application counts as signed off: inbound transaction requests are answered with DE39
+`91` and outbound requests are rejected until a manual sign-on or a sign-on request from the host,
+also across reconnects (not across restarts). The TCP connection stays open, and network management
+messages, including echoes sent on a silent connection (`NETWORK_IDLE_TIMEOUT`), still flow.
+
 ---
 
 ### 7. Network: Send Echo
 
 **Purpose:** Send an ISO8583 echo to verify connectivity. Unlike sign-on/sign-off, this call is
-synchronous: it waits up to `TIME_OUT_SECOND` for the host's reply, and `data` is `true` only when
+synchronous: it waits up to `NETWORK_TIME_OUT` for the host's reply, and `data` is `true` only when
 the host approves. Failed echoes count towards `ECHO_MAX_FAILURE`.
 
 | HTTP Method | Path                         | Headers                         |

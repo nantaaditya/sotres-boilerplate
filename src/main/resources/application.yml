@@ -49,7 +49,8 @@ iso8583.configuration:
     forwarding-institution-id: ${FORWARDING_INSTITUTION_ID:625}
   network:
     reconnect-interval: ${RECONNECT_INTERVAL:60000}
-    time-out: ${TIME_OUT_SECOND:15000}
+    time-out: ${NETWORK_TIME_OUT:${TIME_OUT_SECOND:15000}}
+    idle-timeout: ${NETWORK_IDLE_TIMEOUT:60000}
     scheduled-echo-enabled: ${SCHEDULED_ECHO_ENABLED:true}
     echo-interval: ${ECHO_INTERVAL:30000}
     auto-sign-on-enabled: ${AUTO_SIGN_ON_ENABLED:true}
@@ -130,7 +131,7 @@ apps:
       core-pool-size: ${ASYNC_CORE_POOL_SIZE:5}
       max-pool-size: ${ASYNC_MAX_POOL_SIZE:25}
       queue-capacity: ${ASYNC_QUEUE_CAPACITY:50}
-      keep-alive-seconds: ${ASYNC_KEEP_ALIVE_SECONDS:30}
+      keep-alive-millis: ${ASYNC_KEEP_ALIVE:30000}
       thread-name-prefix: ${ASYNC_THREAD_NAME_PREFIX:default-async-}
       virtual-thread-enabled: ${ASYNC_VIRTUAL_THREAD_ENABLED:true}
       rejection-policy: ${ASYNC_REJECTION_POLICY:CALLER_RUNS}
@@ -138,7 +139,7 @@ apps:
       core-pool-size: ${TRANSACTION_CORE_POOL_SIZE:25}
       max-pool-size: ${TRANSACTION_MESSAGE_POOL:90}
       queue-capacity: ${TRANSACTION_QUEUE_SIZE:10}
-      keep-alive-seconds: ${TRANSACTION_KEEP_ALIVE_SECONDS:60}
+      keep-alive-millis: ${TRANSACTION_KEEP_ALIVE:60000}
       thread-name-prefix: ${TRANSACTION_PREFIX:iso-transaction-}
       virtual-thread-enabled: ${ISO_TRANSACTION_VIRTUAL_THREAD_ENABLED:true}
       rejection-policy: ${ISO_TRANSACTION_REJECTION_POLICY:ABORT}
@@ -146,7 +147,7 @@ apps:
       core-pool-size: ${TRANSACTION_RESPONSE_CORE_POOL_SIZE:5}
       max-pool-size: ${TRANSACTION_RESPONSE_MESSAGE_POOL:20}
       queue-capacity: ${TRANSACTION_RESPONSE_QUEUE_SIZE:5}
-      keep-alive-seconds: ${TRANSACTION_RESPONSE_KEEP_ALIVE_SECONDS:60}
+      keep-alive-millis: ${TRANSACTION_RESPONSE_KEEP_ALIVE:60000}
       thread-name-prefix: ${TRANSACTION_RESPONSE_PREFIX:iso-transaction-response-}
       virtual-thread-enabled: ${ISO_TRANSACTION_RESPONSE_VIRTUAL_THREAD_ENABLED:true}
       rejection-policy: ${ISO_TRANSACTION_RESPONSE_REJECTION_POLICY:ABORT}
@@ -156,9 +157,9 @@ apps:
       fair: ${ISO_TRANSACTION_INFLIGHT_FAIR:false}
   cache.configurations:
     context:
-      expire-after-write-seconds: ${CONTEXT_CACHE_TTL_SECONDS:60}
+      expire-after-write-millis: ${CONTEXT_CACHE_TTL:60000}
     additionalContext:
-      expire-after-write-seconds: ${ADDITIONAL_CONTEXT_CACHE_TTL_SECONDS:60}
+      expire-after-write-millis: ${ADDITIONAL_CONTEXT_CACHE_TTL:60000}
     jslt:
       maximum-size: ${JSLT_CACHE_SIZE:100}
 

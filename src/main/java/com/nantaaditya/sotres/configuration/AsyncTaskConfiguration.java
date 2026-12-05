@@ -54,7 +54,7 @@ public class AsyncTaskConfiguration {
     executor.setMaxPoolSize(configuration.maxPoolSize());
     executor.setQueueCapacity(configuration.queueCapacity());
     executor.setThreadNamePrefix(configuration.threadNamePrefix());
-    executor.setKeepAliveSeconds(configuration.keepAliveSeconds());
+    executor.setKeepAliveSeconds(Math.ceilDiv(configuration.keepAliveMillis(), 1000));
     executor.setTaskDecorator(asyncMDCTaskDecorator);
     executor.setVirtualThreads(configuration.virtualThreadEnabled());
     executor.setRejectedExecutionHandler(resolveRejectionHandler(configuration.rejectionPolicy()));

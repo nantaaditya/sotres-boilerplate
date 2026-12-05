@@ -27,8 +27,8 @@ public class CaffeineCacheHelper {
   public <K, V> Cache<K, V> createCache(String name, UnaryOperator<Caffeine<K, V>> operator) {
     CacheConfiguration config = resolveConfiguration(name);
     return createCache(
-        config.expireAfterWriteSeconds(),
-        TimeUnit.SECONDS,
+        config.expireAfterWriteMillis(),
+        TimeUnit.MILLISECONDS,
         config.maximumSize(),
         operator
     );

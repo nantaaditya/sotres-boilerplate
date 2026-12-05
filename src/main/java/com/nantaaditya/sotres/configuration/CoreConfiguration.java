@@ -93,7 +93,6 @@ public class CoreConfiguration {
         ClientConfiguration.newBuilder()
             .reconnectInterval(networkConfiguration.reconnectInterval())
             .addEchoMessageListener(false)
-            .idleTimeout(networkConfiguration.timeOut())
             .workerThreadsCount(connectionConfiguration.workerThreadCount())
             .logSensitiveData(!isoMessageProperties.log().maskingEnabled())
             .describeFieldsInLog(isoMessageProperties.log().fieldDescriptionEnabled())

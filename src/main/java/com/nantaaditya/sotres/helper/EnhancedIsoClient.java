@@ -64,6 +64,11 @@ public class EnhancedIsoClient
         // Iso8583ChannelInitializer registers the decoder under.
         // a pipeline is built for every connection attempt, so this sees retries too
         pipeline.addLast("connectionMonitor", clientConfiguration.connectionMonitor().createHandler());
+        // The library adds an idle timer only together with its own echo listener, which is off.
+        // Right after the encoder, so it sees everything read and written.
+        ConnectionMonitor monitor = clientConfiguration.connectionMonitor();
+        pipeline.addAfter("iso8583Encoder", "idleTimer", monitor.createIdleTimer());
+        pipeline.addAfter("idleTimer", "idleEcho", monitor.createIdleHandler());
 
         pipeline.addAfter("iso8583Decoder", CALLBACK_NAME,
             // classify the inbound response (success / late / orphan / external) and deliver

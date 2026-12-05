@@ -9,13 +9,14 @@ public record IsoMessageNetworkConfiguration(
     int echoInterval,
     boolean autoSignOnEnabled,
     @DefaultValue("15000") int signOnRetryInterval,
-    @DefaultValue("3") int echoMaxFailure
+    @DefaultValue("3") int echoMaxFailure,
+    @DefaultValue("60000") int idleTimeout
 ) {
 
   public IsoMessageNetworkConfiguration {
-    // fail at startup: otherwise this only surfaces once a connection is established
     requirePositive("sign-on-retry-interval", signOnRetryInterval);
     requirePositive("echo-max-failure", echoMaxFailure);
+    requirePositive("idle-timeout", idleTimeout);
   }
 
   private static void requirePositive(String property, int value) {

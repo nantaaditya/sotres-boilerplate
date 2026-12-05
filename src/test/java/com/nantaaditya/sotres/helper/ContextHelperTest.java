@@ -31,7 +31,7 @@ class ContextHelperTest {
   @BeforeEach
   void setUp() {
     // TTL long enough that write-expiry never fires mid-test (mirrors CorrelationRegistryTest).
-    CacheConfiguration config = new CacheConfiguration(300L, null);
+    CacheConfiguration config = new CacheConfiguration(300_000L, null);
     CacheProperties cacheProperties = new CacheProperties(Map.of(
         ContextHelper.CONTEXT_CACHE, config,
         ContextHelper.ADDITIONAL_CONTEXT_CACHE, config

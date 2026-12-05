@@ -179,6 +179,11 @@ Receives inbound ISO 8583 messages (e.g. `0200` authorization) from the upstream
 
 ### Network control
 
+Sign-on is sent after every (re)connect and repeated until the host approves it. While not signed on,
+inbound transaction requests are answered with DE39 `91` and outbound requests are rejected. After a
+sign-off (from this API or the host) the TCP connection stays open, and only a manual sign-on or a
+sign-on request from the host lifts it. A restart does not remember it.
+
 **`GET /internal-api/network/sign-on`**
 Initiates the ISO 8583 sign-on handshake with the upstream host.
 
@@ -444,8 +449,16 @@ All values are injectable via environment variables. Defaults are shown; the ful
 | `ISO8583_WORKER_THREAD_COUNT` | `100` | jReactive-8583 (Netty) worker thread count |
 | `ISO8583_MASKING_ENABLED` | `true` | Mask sensitive ISO fields (e.g. PAN) in logs |
 | `FORWARDING_INSTITUTION_ID` | `625` | Acquiring institution ID (DE32) |
+| `RECONNECT_INTERVAL` | `60000` | Delay before reconnecting (ms) |
+| `NETWORK_TIME_OUT` | `15000` | Wait for a sign-on or echo reply (ms) |
+| `NETWORK_IDLE_TIMEOUT` | `60000` | Silence on the connection before an extra echo is sent (ms) |
 | `SCHEDULED_ECHO_ENABLED` | `true` | Send periodic echo/heartbeat to upstream |
-| `ECHO_INTERVAL_SECOND` | `30000` | Heartbeat interval (ms) |
+| `ECHO_INTERVAL` | `30000` | Heartbeat interval (ms) |
+| `ECHO_MAX_FAILURE` | `3` | Failed echoes in a row before signing on again |
+| `AUTO_SIGN_ON_ENABLED` | `true` | Send sign-on after every (re)connect |
+| `SIGN_ON_RETRY_INTERVAL` | `15000` | Resend sign-on until approved (ms) |
+
+All time settings are in milliseconds.
 
 ### Downstream REST client
 

@@ -119,12 +119,30 @@ class ConnectionLifecycleTest {
     assertThat(host.noMessage(SIGN_ON, Duration.ofSeconds(1))).isTrue();
   }
 
+  @Test
+  @DisplayName("silent connection: sends our own echo after the idle timeout, given in milliseconds")
+  void idleConnection_sendsEcho() throws InterruptedException {
+    host.start();
+    client = connect(false, 1_000);
+
+    IsoMessage first = host.awaitMessage(message -> true, TIMEOUT);
+
+    assertThat(first).isNotNull();
+    assertThat(Integer.toHexString(first.getType())).isEqualTo("800");
+    assertThat(String.valueOf((Object) first.getField(70))).isEqualTo("301");
+  }
+
   private EnhancedIsoClient connect(boolean autoSignOn) throws InterruptedException {
+    return connect(autoSignOn, 60_000);
+  }
+
+  private EnhancedIsoClient connect(boolean autoSignOn, int idleTimeout)
+      throws InterruptedException {
     IsoMessageProperties properties = new IsoMessageProperties(
         null,
         new IsoMessageLogConfiguration(false, true, false),
         new IsoMessageConnectionConfiguration("127.0.0.1", host.getPort(), 1, "000000"),
-        new IsoMessageNetworkConfiguration(RECONNECT_INTERVAL_MS, 30, false, 60, autoSignOn, 60_000, 3));
+        new IsoMessageNetworkConfiguration(RECONNECT_INTERVAL_MS, 30, false, 60, autoSignOn, 60_000, 3, idleTimeout));
     MessageFactoryHelper messageFactoryHelper = new MessageFactoryHelper(PackagerConstant.DEFAULT);
     IsoMessageLoggerHelper loggerHelper = mock(IsoMessageLoggerHelper.class);
 
@@ -144,7 +162,7 @@ class ConnectionLifecycleTest {
         ObservationRegistry.create(),
         new ConnectionMonitor(
             new SignOnManager(healthCheckHelper, messageFactoryHelper, loggerHelper, properties),
-            properties),
+            properties, messageFactoryHelper, loggerHelper),
         healthCheckHelper)
         .client();
   }

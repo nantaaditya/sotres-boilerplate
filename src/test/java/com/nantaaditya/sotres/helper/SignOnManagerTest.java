@@ -339,7 +339,7 @@ class SignOnManagerTest {
 
   private SignOnManager manager(boolean autoSignOn) {
     IsoMessageProperties properties = new IsoMessageProperties(OutgoingProtocol.REST, null, null,
-        new IsoMessageNetworkConfiguration(60_000, 15_000, false, 30_000, autoSignOn, RETRY_MS, 3));
+        new IsoMessageNetworkConfiguration(60_000, 15_000, false, 30_000, autoSignOn, RETRY_MS, 3, 60_000));
     return new SignOnManager(healthCheckHelper, messageFactoryHelper,
         mock(IsoMessageLoggerHelper.class), properties);
   }

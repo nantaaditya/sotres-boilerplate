@@ -1,7 +1,7 @@
 package com.nantaaditya.sotres.properties.embedded;
 
 /**
- * {@code expireAfterWriteSeconds}: write-expiry TTL — the sole eviction driver by default.
+ * {@code expireAfterWriteMillis}: write-expiry TTL — the sole eviction driver by default.
  *
  * <p>{@code maximumSize}: leave unset (null) for a TTL-only cache — appropriate for per-request
  * tracking caches where an early size eviction could drop a still-in-flight entry (mirrors
@@ -9,7 +9,7 @@ package com.nantaaditya.sotres.properties.embedded;
  * bounded footprint matters more than never evicting early.
  */
 public record CacheConfiguration(
-    Long expireAfterWriteSeconds,
+    Long expireAfterWriteMillis,
     Long maximumSize
 ) {
 

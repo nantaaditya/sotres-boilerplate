@@ -66,7 +66,7 @@ class NetworkServiceTest {
 
   private NetworkService buildService(boolean scheduledEchoEnabled, int echoInterval) {
     IsoMessageNetworkConfiguration network =
-        new IsoMessageNetworkConfiguration(60000, (int) TIME_OUT_MS, scheduledEchoEnabled, echoInterval, false, 60_000, 3);
+        new IsoMessageNetworkConfiguration(60000, (int) TIME_OUT_MS, scheduledEchoEnabled, echoInterval, false, 60_000, 3, 60_000);
     IsoMessageProperties properties = new IsoMessageProperties(OutgoingProtocol.REST, null, null, network);
     return new NetworkService(enhancedIsoClient, messageFactoryHelper, healthCheckHelper, properties,
         isoMessageLoggerHelper, signOnManager, echoTracker);

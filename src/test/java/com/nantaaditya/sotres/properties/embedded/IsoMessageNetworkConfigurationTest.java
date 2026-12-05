@@ -18,7 +18,7 @@ class IsoMessageNetworkConfigurationTest {
   @ValueSource(ints = {0, -1})
   @DisplayName("rejects a sign on retry interval that is not above zero")
   void signOnRetryInterval_mustBePositive(int value) {
-    assertThatThrownBy(() -> new IsoMessageNetworkConfiguration(1, 1, false, 1, true, value, 3))
+    assertThatThrownBy(() -> new IsoMessageNetworkConfiguration(1, 1, false, 1, true, value, 3, 1))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("sign-on-retry-interval")
         .hasMessageContaining(String.valueOf(value));
@@ -28,9 +28,18 @@ class IsoMessageNetworkConfigurationTest {
   @ValueSource(ints = {0, -1})
   @DisplayName("rejects an echo failure limit that is not above zero")
   void echoMaxFailure_mustBePositive(int value) {
-    assertThatThrownBy(() -> new IsoMessageNetworkConfiguration(1, 1, false, 1, true, 1, value))
+    assertThatThrownBy(() -> new IsoMessageNetworkConfiguration(1, 1, false, 1, true, 1, value, 1))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("echo-max-failure");
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {0, -1})
+  @DisplayName("rejects an idle timeout that is not above zero")
+  void idleTimeout_mustBePositive(int value) {
+    assertThatThrownBy(() -> new IsoMessageNetworkConfiguration(1, 1, false, 1, true, 1, 1, value))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("idle-timeout");
   }
 
   @Test
@@ -43,5 +52,6 @@ class IsoMessageNetworkConfigurationTest {
 
     assertThat(network.signOnRetryInterval()).isEqualTo(15_000);
     assertThat(network.echoMaxFailure()).isEqualTo(3);
+    assertThat(network.idleTimeout()).isEqualTo(60_000);
   }
 }

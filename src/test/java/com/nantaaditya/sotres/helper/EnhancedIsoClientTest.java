@@ -118,6 +118,10 @@ class EnhancedIsoClientTest {
   private static ConnectionMonitor connectionMonitor() {
     ConnectionMonitor monitor = mock(ConnectionMonitor.class);
     lenient().when(monitor.createHandler()).thenReturn(new ChannelDuplexHandler());
+    lenient().when(monitor.createIdleTimer())
+        .thenReturn(new io.netty.channel.ChannelInboundHandlerAdapter());
+    lenient().when(monitor.createIdleHandler())
+        .thenReturn(new io.netty.channel.ChannelInboundHandlerAdapter());
     return monitor;
   }
 
@@ -635,6 +639,7 @@ class EnhancedIsoClientTest {
       // mirrors Iso8583ChannelInitializer.initChannel(): decoder added first, then (eventually)
       // the framework's own messageHandler dispatcher, THEN this configurer runs.
       channel.pipeline().addLast("iso8583Decoder", new io.netty.channel.ChannelInboundHandlerAdapter());
+      channel.pipeline().addLast("iso8583Encoder", new io.netty.channel.ChannelInboundHandlerAdapter());
       channel.pipeline().addLast("messageHandler", new io.netty.channel.ChannelInboundHandlerAdapter());
 
       client.getConfigurer().configurePipeline(channel.pipeline(), ClientConfiguration.newBuilder().build());
@@ -647,6 +652,9 @@ class EnhancedIsoClientTest {
       assertThat(callbackIndex).as("callback handler position").isEqualTo(decoderIndex + 1);
       assertThat(callbackIndex).as("callback handler must run before the message dispatcher")
           .isLessThan(dispatcherIndex);
+      assertThat(names.indexOf("idleTimer")).as("idle timer sees reads and writes before the dispatcher")
+          .isBetween(names.indexOf("iso8583Encoder") + 1, names.indexOf("messageHandler") - 1);
+      assertThat(names.indexOf("idleEcho")).isEqualTo(names.indexOf("idleTimer") + 1);
     }
   }
 }

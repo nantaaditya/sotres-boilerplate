@@ -151,7 +151,7 @@ class CoreConfigurationTest {
         null,
         new IsoMessageLogConfiguration(false, true, false),
         new IsoMessageConnectionConfiguration(host, port, 1, "000000"),
-        new IsoMessageNetworkConfiguration(RECONNECT_INTERVAL_MS, 30, false, 60, false, 60_000, 3));
+        new IsoMessageNetworkConfiguration(RECONNECT_INTERVAL_MS, 30, false, 60, false, 60_000, 3, 60_000));
     MessageFactoryHelper messageFactoryHelper = mock(MessageFactoryHelper.class);
     J8583MessageFactory<com.solab.iso8583.IsoMessage> messageFactory = mock(J8583MessageFactory.class);
     when(messageFactoryHelper.getDefaultMessageFactory()).thenReturn(messageFactory);
@@ -171,7 +171,8 @@ class CoreConfigurationTest {
         mock(TransactionResponseParticipant.class),
         ObservationRegistry.create(),
         new ConnectionMonitor(new SignOnManager(new HealthCheckHelper(), messageFactoryHelper,
-            mock(IsoMessageLoggerHelper.class), properties), properties),
+            mock(IsoMessageLoggerHelper.class), properties), properties,
+            messageFactoryHelper, mock(IsoMessageLoggerHelper.class)),
         new HealthCheckHelper());
   }
 }
