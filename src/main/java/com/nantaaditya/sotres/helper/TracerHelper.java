@@ -83,7 +83,7 @@ public class TracerHelper {
   }
 
   public void createTraceContext(IsoMessage isoMessage) {
-    setBaggage(HeaderConstant.REQUEST_ID.getHeader(), IsoFieldHelper.getField(isoMessage, 37));
+    setBaggage(HeaderConstant.REQUEST_ID.getHeader(), IsoFields.of(isoMessage).rrn());
   }
 
   public void initiateSpan(IsoMessage isoMessage, Map<String, String> mdc) {

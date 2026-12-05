@@ -3,7 +3,7 @@ package com.nantaaditya.sotres.service;
 import com.nantaaditya.sotres.helper.EchoTracker;
 import com.nantaaditya.sotres.helper.EnhancedIsoClient;
 import com.nantaaditya.sotres.helper.HealthCheckHelper;
-import com.nantaaditya.sotres.helper.IsoFieldHelper;
+import com.nantaaditya.sotres.helper.IsoFields;
 import com.nantaaditya.sotres.helper.IsoMessageLoggerHelper;
 import com.nantaaditya.sotres.helper.MessageFactoryHelper;
 import com.nantaaditya.sotres.helper.NetworkMessageHelper;
@@ -92,7 +92,7 @@ public class NetworkService {
     }
     long session = signOnManager.session();
     IsoMessage request = constructMessage(NetworkInformationCode.ECHO);
-    String stan = IsoFieldHelper.getField(request, 11);
+    String stan = IsoFields.of(request).stan();
     CompletableFuture<String> reply = echoTracker.expect(stan);
     try {
       boolean isApproved = awaitApproval(request, reply);

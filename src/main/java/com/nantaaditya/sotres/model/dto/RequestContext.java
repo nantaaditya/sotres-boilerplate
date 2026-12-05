@@ -4,7 +4,6 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.nantaaditya.sotres.helper.DateTimeHelper;
-import com.nantaaditya.sotres.helper.IsoFieldHelper;
 import java.beans.Transient;
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -172,12 +171,12 @@ public class RequestContext {
 
   @Transient
   public Map<String, String> getAdditionalDataMap() {
-    return IsoFieldHelper.unpackTLV(additionalData, 2, 2);
+    return AdditionalData.parse(additionalData);
   }
 
   @Transient
   public void packAdditionalData(Map<String, String> additionalData) {
-    this.additionalData = IsoFieldHelper.packTLV(additionalData, 2, 2);
+    this.additionalData = AdditionalData.pack(additionalData);
   }
 
   @Transient
@@ -196,6 +195,6 @@ public class RequestContext {
   // TODO: change this mapping
   @Transient
   public String getSelector() {
-    return IsoFieldHelper.createSelector(mti, processingCode, IsoFieldHelper.selectorData(additionalData));
+    return IsoSelector.of(mti, processingCode, additionalData);
   }
 }

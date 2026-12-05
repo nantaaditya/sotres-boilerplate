@@ -7,7 +7,7 @@ import static org.awaitility.Awaitility.await;
 import com.nantaaditya.sotres.e2e.support.IsoMessages;
 
 import com.nantaaditya.sotres.helper.HealthCheckHelper;
-import com.nantaaditya.sotres.helper.IsoFieldHelper;
+import com.nantaaditya.sotres.helper.IsoFields;
 import com.nantaaditya.sotres.helper.MessageFactoryHelper;
 import com.nantaaditya.sotres.helper.SignOnManager;
 import com.solab.iso8583.IsoMessage;
@@ -62,7 +62,7 @@ class NetworkSignOnE2eTest extends SharedInfraE2eTestBase {
       IsoMessage reply = ISO_HOST.awaitMessage(m -> m.getType() == 0x210, Duration.ofSeconds(10));
 
       assertThat(reply).as("0210 reply").isNotNull();
-      assertThat(IsoFieldHelper.getField(reply, 39)).isEqualTo("91");
+      assertThat(IsoFields.of(reply).responseCode()).isEqualTo("91");
     } finally {
       ISO_HOST.send(networkRequest("001"));
       await().atMost(Duration.ofSeconds(5)).until(healthCheckHelper::isSignedOn);
@@ -85,7 +85,7 @@ class NetworkSignOnE2eTest extends SharedInfraE2eTestBase {
     }
 
     assertThat(ISO_HOST.awaitMessage(
-        m -> "001".equals(IsoFieldHelper.getField(m, 70)), Duration.ofSeconds(10)))
+        m -> "001".equals(IsoFields.of(m).networkManagementCode()), Duration.ofSeconds(10)))
         .as("new sign on").isNotNull();
     await().atMost(Duration.ofSeconds(5)).until(healthCheckHelper::isSignedOn);
   }
@@ -114,9 +114,9 @@ class NetworkSignOnE2eTest extends SharedInfraE2eTestBase {
       healthCheckHelper.setIsSignedOn(false);
       signOnManager.requestSignOn();
       IsoMessage request = ISO_HOST.awaitMessage(
-          m -> "001".equals(IsoFieldHelper.getField(m, 70)), Duration.ofSeconds(10));
+          m -> "001".equals(IsoFields.of(m).networkManagementCode()), Duration.ofSeconds(10));
       assertThat(request).as("sign on request").isNotNull();
-      reply.setValue(11, IsoFieldHelper.getField(request, 11), IsoType.NUMERIC, 6);
+      reply.setValue(11, IsoFields.of(request).stan(), IsoType.NUMERIC, 6);
 
       ISO_HOST.send(reply);
 

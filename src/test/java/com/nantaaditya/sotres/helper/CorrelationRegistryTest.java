@@ -74,7 +74,7 @@ class CorrelationRegistryTest {
   }
 
   private String correlationId(String stan) {
-    return IsoFieldHelper.getCorrelationId(message(stan));
+    return IsoFields.of(message(stan)).correlationId();
   }
 
   @Nested

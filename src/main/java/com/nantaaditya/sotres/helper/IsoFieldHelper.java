@@ -1,12 +1,8 @@
 package com.nantaaditya.sotres.helper;
 
-import com.nantaaditya.sotres.model.dto.AdditionalData;
-import com.nantaaditya.sotres.model.dto.IsoSelector;
 import com.nantaaditya.sotres.model.logger.AppLogMessage;
 import com.solab.iso8583.IsoMessage;
 import com.solab.iso8583.IsoType;
-import com.solab.iso8583.IsoValue;
-import java.util.Map;
 import java.util.Optional;
 import lombok.extern.log4j.Log4j2;
 import org.apache.commons.lang3.StringUtils;
@@ -58,41 +54,6 @@ public class IsoFieldHelper {
     };
   }
 
-  public static Map<String, String> unpackTLV(String raw, int tagLength, int lengthSize) {
-    return AdditionalData.parse(raw);
-  }
-
-  public static String packTLV(Map<String, String> tlv, int tagLength, int lengthSize) {
-    return AdditionalData.pack(tlv);
-  }
-
-  public static String getField(IsoMessage msg, int field) {
-    return Optional.ofNullable(msg)
-        .map(m -> m.getField(field))
-        .map(IsoValue::toString)
-        .orElse(null);
-  }
-
-  public static String getCorrelationId(IsoMessage request) {
-    return IsoFields.of(request).correlationId();
-  }
-
-  public static boolean hasProductIndicator(IsoMessage isoMessage) {
-    return IsoFields.of(isoMessage).hasProductIndicator();
-  }
-
-  public static String createSelector(IsoMessage isoMessage) {
-    return IsoFields.of(isoMessage).selector();
-  }
-
-  public static Map<String, String> selectorData(String de48) {
-    return AdditionalData.tagsOrEmpty(de48);
-  }
-
-  public static String createSelector(String mti, String processingCode, Map<String, String> tlv) {
-    return IsoSelector.of(mti, processingCode, AdditionalData.pack(tlv));
-  }
-
   public static String substring(String str, int start) {
     return substring(str, start, str.length());
   }
@@ -115,16 +76,12 @@ public class IsoFieldHelper {
     Optional.ofNullable(approvalCode).ifPresent(code -> {
       if (code.isBlank()) {
         log.warn(AppLogMessage.message("#IsoField - blank approval code, DE38 filled with zeros for RRN {}",
-            getField(isoMessage, 37)));
+            IsoFields.of(isoMessage).rrn()));
       }
       String de38 = StringUtils.right(
           StringUtils.leftPad(StringUtils.defaultIfBlank(code, ""), APPROVAL_CODE_LENGTH, '0'),
           APPROVAL_CODE_LENGTH);
       isoMessage.setField(38, IsoType.ALPHA.value(de38, APPROVAL_CODE_LENGTH));
     });
-  }
-
-  public static String getIsoFeature(IsoMessage isoMessage) {
-    return IsoFields.of(isoMessage).isoFeature();
   }
 }

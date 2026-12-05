@@ -124,7 +124,7 @@ public class CorrelationRegistry {
    *         grace window is still open; {@link IsoCategory#ORPHAN} otherwise.
    */
   public IsoCategory complete(IsoMessage response) {
-    String correlationId = IsoFieldHelper.getCorrelationId(response);
+    String correlationId = IsoFields.of(response).correlationId();
     if (correlationId == null) {
       log.warn(AppLogMessage.message("#ISO - orphan response, no correlation key can be derived"));
       return IsoCategory.ORPHAN;

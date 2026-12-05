@@ -102,6 +102,10 @@ public final class IsoFields {
     return read(37);
   }
 
+  public String approvalCode() {
+    return read(38);
+  }
+
   public String responseCode() {
     return read(39);
   }

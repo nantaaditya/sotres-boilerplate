@@ -206,7 +206,7 @@ public class SignOnManager {
       try {
         IsoMessage request = NetworkMessageHelper.create(messageFactoryHelper, NetworkInformationCode.LOGON);
         // before the write: the reply can arrive before this method returns
-        remember(IsoFieldHelper.getField(request, 11));
+        remember(IsoFields.of(request).stan());
         isoMessageLoggerHelper.logIsoMessage(request, IsoMessageLoggerHelper.OUTGOING_ISO);
         log.info(AppLogMessage.message("#Network - sending sign on"));
         target.writeAndFlush(request).addListener((ChannelFutureListener) future -> {

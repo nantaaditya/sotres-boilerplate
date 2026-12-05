@@ -99,7 +99,7 @@ public class EnhancedIsoClient
     }
     requireProductIndicator(request);
 
-    String correlationId = IsoFieldHelper.getCorrelationId(request);
+    String correlationId = IsoFields.of(request).correlationId();
     correlationRegistry.register(correlationId);
     try {
       sendAsync(request).sync();
@@ -131,7 +131,7 @@ public class EnhancedIsoClient
     }
     requireProductIndicator(request);
 
-    String correlationId = IsoFieldHelper.getCorrelationId(request);
+    String correlationId = IsoFields.of(request).correlationId();
     CompletableFuture<IsoMessage> pending = correlationRegistry.register(correlationId);
 
     IsoObservationContext isoContext = tracerHelper.startIsoObservation(request, observationRegistry);
@@ -141,8 +141,8 @@ public class EnhancedIsoClient
     try (SpanInScope _ = tracer.withSpan(span);
         Observation.Scope _ = observation.openScope()) {
 
-      String de37 = IsoFieldHelper.getField(request, 37);
-      ObservationHelper.createTransactionContext(observation, de37, IsoFieldHelper.getIsoFeature(request));
+      String de37 = IsoFields.of(request).rrn();
+      ObservationHelper.createTransactionContext(observation, de37, IsoFields.of(request).isoFeature());
       isoResponseSender.publishIsoEvent(observation, request,
           IsoResponseSender.ISO_REQUEST_EVENT, IsoMessageLoggerHelper.OUTGOING_ISO);
 
@@ -195,7 +195,7 @@ public class EnhancedIsoClient
 
   // without it the message cannot be routed or correlated
   private void requireProductIndicator(IsoMessage request) {
-    if (!IsoFieldHelper.hasProductIndicator(request)) {
+    if (!IsoFields.of(request).hasProductIndicator()) {
       throw new IllegalArgumentException("transaction requires a product indicator (PI) in DE48");
     }
   }

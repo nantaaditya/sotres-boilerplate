@@ -18,7 +18,7 @@ import static org.mockito.Mockito.when;
 import com.nantaaditya.sotres.helper.SignOnManager;
 import com.nantaaditya.sotres.helper.EnhancedIsoClient;
 import com.nantaaditya.sotres.helper.HealthCheckHelper;
-import com.nantaaditya.sotres.helper.IsoFieldHelper;
+import com.nantaaditya.sotres.helper.IsoFields;
 import com.nantaaditya.sotres.helper.IsoMessageLoggerHelper;
 import com.nantaaditya.sotres.helper.MessageFactoryHelper;
 import com.nantaaditya.sotres.model.constant.OutgoingProtocol;
@@ -86,7 +86,7 @@ class NetworkServiceTest {
 
       ArgumentCaptor<IsoMessage> captor = ArgumentCaptor.forClass(IsoMessage.class);
       verify(isoMessageLoggerHelper).logIsoMessage(captor.capture(), anyString());
-      assertThat(IsoFieldHelper.getField(captor.getValue(), 70)).isEqualTo("301");
+      assertThat(IsoFields.of(captor.getValue()).networkManagementCode()).isEqualTo("301");
       verify(signOnManager).onEchoResult(0L, true);
     }
 
@@ -131,7 +131,7 @@ class NetworkServiceTest {
     private void replyWith(String responseCode) throws InterruptedException {
       doAnswer(invocation -> {
         IsoMessage request = invocation.getArgument(0);
-        echoTracker.onReply(IsoFieldHelper.getField(request, 11), responseCode);
+        echoTracker.onReply(IsoFields.of(request).stan(), responseCode);
         return null;
       }).when(enhancedIsoClient).send(any(IsoMessage.class), anyLong(), any());
     }
@@ -206,7 +206,7 @@ class NetworkServiceTest {
 
       ArgumentCaptor<IsoMessage> captor = ArgumentCaptor.forClass(IsoMessage.class);
       verify(isoMessageLoggerHelper).logIsoMessage(captor.capture(), anyString());
-      assertThat(IsoFieldHelper.getField(captor.getValue(), 70)).isEqualTo("002");
+      assertThat(IsoFields.of(captor.getValue()).networkManagementCode()).isEqualTo("002");
       verify(enhancedIsoClient).send(any(IsoMessage.class), eq(TIME_OUT_MS), eq(TimeUnit.MILLISECONDS));
     }
 

@@ -16,7 +16,7 @@ import com.nantaaditya.sotres.model.constant.ConfigGroup;
 import static org.mockito.Mockito.when;
 
 import com.nantaaditya.sotres.client.TransactionClient;
-import com.nantaaditya.sotres.helper.IsoFieldHelper;
+import com.nantaaditya.sotres.helper.IsoFields;
 import com.nantaaditya.sotres.helper.IsoResponseSender;
 import com.nantaaditya.sotres.helper.TracerHelper;
 import com.nantaaditya.sotres.model.constant.HeaderConstant;
@@ -182,8 +182,8 @@ class RestProtocolStrategyTest {
     strategy.handleResponse(participantCtx);
 
     verify(isoResponseSender, never()).sendResponseWithObservation(eq(participantCtx), eq("96"), any());
-    assertThat(IsoFieldHelper.getField(reply, 38)).isEqualTo("000123");
-    assertThat(IsoFieldHelper.getField(reply, 39)).isEqualTo("00");
+    assertThat(IsoFields.of(reply).approvalCode()).isEqualTo("000123");
+    assertThat(IsoFields.of(reply).responseCode()).isEqualTo("00");
   }
 
   @Test

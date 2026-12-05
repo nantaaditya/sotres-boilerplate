@@ -2,7 +2,7 @@ package com.nantaaditya.sotres.participant;
 
 import com.github.kpavlov.jreactive8583.IsoMessageListener;
 import com.nantaaditya.sotres.helper.EchoTracker;
-import com.nantaaditya.sotres.helper.IsoFieldHelper;
+import com.nantaaditya.sotres.helper.IsoFields;
 import com.nantaaditya.sotres.helper.IsoMessageLoggerHelper;
 import com.nantaaditya.sotres.helper.IsoResponseSender;
 import com.nantaaditya.sotres.helper.SignOnManager;
@@ -43,15 +43,15 @@ public class NetworkProcessorParticipant implements IsoMessageListener<IsoMessag
 
     isoMessageLoggerHelper.logIsoMessage(isoMessage, IsoMessageLoggerHelper.INCOMING_ISO);
 
-    String nic = IsoFieldHelper.getField(isoMessage,70);
+    String nic = IsoFields.of(isoMessage).networkManagementCode();
     if (StringUtils.equals(nic, NetworkInformationCode.LOGON.getCode())) {
       handleSignOn(channelHandlerContext, isoMessage);
     } else if (StringUtils.equals(nic, NetworkInformationCode.LOGOFF.getCode())) {
       handleSignOff(channelHandlerContext, isoMessage);
     } else if (StringUtils.equals(nic, NetworkInformationCode.ECHO.getCode())) {
       if (isoMessage.getType() == RESPONSE_MTI) {
-        echoTracker.onReply(IsoFieldHelper.getField(isoMessage, 11),
-            IsoFieldHelper.getField(isoMessage, 39));
+        echoTracker.onReply(IsoFields.of(isoMessage).stan(),
+            IsoFields.of(isoMessage).responseCode());
       }
       acknowledge(channelHandlerContext, isoMessage, "echo");
     } else if (StringUtils.equals(nic, NetworkInformationCode.CUTOVER.getCode())) {
@@ -70,8 +70,8 @@ public class NetworkProcessorParticipant implements IsoMessageListener<IsoMessag
       }
       case RESPONSE_MTI -> {
         log.info(AppLogMessage.message("#Network - got message sign on response"));
-        signOnManager.onReply(IsoFieldHelper.getField(isoMessage, 11),
-            IsoFieldHelper.getField(isoMessage, 39));
+        signOnManager.onReply(IsoFields.of(isoMessage).stan(),
+            IsoFields.of(isoMessage).responseCode());
       }
       default -> warnUnexpectedType(isoMessage);
     }

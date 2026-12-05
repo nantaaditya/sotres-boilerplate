@@ -39,7 +39,7 @@ public class IsoCallbackResponseHandler
   protected void channelRead0(ChannelHandlerContext ctx, IsoMessage msg) {
     // this thread is the event loop: whatever is put in its MDC outlives the message
     Map<String, String> callerMdc = MDC.getCopyOfContextMap();
-    String selector = IsoFieldHelper.createSelector(msg);
+    String selector = IsoFields.of(msg).selector();
     Span span = tracerHelper.getTracer().nextSpan().name(CALLBACK_NAME).start();
     try (Tracer.SpanInScope _ = tracerHelper.getTracer().withSpan(span)) {
       tracerHelper.createTraceContext(msg);

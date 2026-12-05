@@ -180,7 +180,7 @@ public class TransactionProcessorParticipant
       // logged here, still inside the span scope -- logging after the try block runs after
       // restoreCallerMdc() below has already wiped trace_id/span_id from MDC back to the
       // caller's pre-message state, so it would always log with a null trace/span context.
-      log.info(AppLogMessage.message("#Transaction - message with RRN {} received", IsoFieldHelper.getField(isoMessage, 37)));
+      log.info(AppLogMessage.message("#Transaction - message with RRN {} received", IsoFields.of(isoMessage).rrn()));
     } catch (RejectedExecutionException rejected) {
       handleRejectedTransaction(ctx, isoMessage, rejected, observation, span);
       return false;
@@ -210,7 +210,7 @@ public class TransactionProcessorParticipant
       RequestContext requestContext, Observation observation, Span span, IsoResponseCode code) {
 
     log.warn(AppLogMessage.message("#Transaction - refusing RRN {} with {}",
-        IsoFieldHelper.getField(isoMessage, 37), code));
+        IsoFields.of(isoMessage).rrn(), code));
     isoMessageLoggerHelper.logIsoMessage(isoMessage, IsoMessageLoggerHelper.INCOMING_ISO);
     ParticipantContext participantContext = new ParticipantContext();
     participantContext.onUpdate(ctx, isoMessage, null, requestContext, observation);
@@ -286,7 +286,7 @@ public class TransactionProcessorParticipant
       RejectedExecutionException rejected, Observation observation, Span span) {
 
     log.error(AppLogMessage.message("#Transaction - executor saturated, shedding RRN {}",
-        IsoFieldHelper.getField(isoMessage, 37)).error(rejected));
+        IsoFields.of(isoMessage).rrn()).error(rejected));
     // only a request has someone waiting for an answer; a reply is dropped
     if (IsoFieldHelper.isMTIRequest(isoMessage.getType())) {
       ParticipantContext participantContext = new ParticipantContext();
