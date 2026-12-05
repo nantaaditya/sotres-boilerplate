@@ -63,9 +63,9 @@ Before deploying to production, verify:
 | `DB_USER`                    | Database username                            | String    | `postgres`                                     | No       |             |               |            | Keep non-sensitive                                 |
 | `DB_PASS`                    | Database password                            | String    | `changeme`                                     | No       | 🔒          |               |            | **Rotate immediately in production**               |
 | `DB_POOL_MAX_SIZE`           | HikariCP maximum connection pool size        | Integer   | `10`                                           | No       |             |               |            | Tune based on concurrent transaction load          |
-| `DB_POOL_MIN_IDLE`           | HikariCP minimum idle connections            | Integer   | `5`                                            | No       |             |               |            | Typically half of `MAX_SIZE`                       |
+| `DB_POOL_MIN_IDLE`           | HikariCP minimum idle connections            | Integer   | `10`                                           | No       |             |               |            | Equal to `MAX_SIZE` by default                     |
 | `DB_POOL_CONNECTION_TIMEOUT` | Connection acquire timeout (ms)              | Long (ms) | `5000`                                         | No       |             |               |            | Increase if database startup is slow               |
-| `DB_POOL_IDLE_TIMEOUT`       | Connection idle timeout before eviction (ms) | Long (ms) | `60000`                                        | No       |             |               |            | Default 1 minute; raise for persistent connections |
+| `DB_POOL_IDLE_TIMEOUT`       | Connection idle timeout before eviction (ms) | Long (ms) | `30000`                                        | No       |             |               |            | Default 30 seconds; raise for persistent connections |
 | `DB_POOL_MAX_LIFETIME`       | Maximum connection lifetime (ms)             | Long (ms) | `300000`                                       | No       |             |               |            | Default 5 minutes; prevents stale connections      |
 
 ---
@@ -74,7 +74,7 @@ Before deploying to production, verify:
 
 | Variable               | Description                      | Type    | Default | Required | Sensitivity | Nonprod Value | Prod Value | Notes                                                      |
 |------------------------|----------------------------------|---------|---------|----------|-------------|---------------|------------|------------------------------------------------------------|
-| `JPA_SHOW_SQL`         | Log all SQL statements to stdout | Boolean | `true`  | No       |             |               | `false`    | Set to `false` in production to reduce noise               |
+| `JPA_SHOW_SQL`         | Log all SQL statements to stdout | Boolean | `false` | No       |             |               | `false`    | Set to `false` in production to reduce noise               |
 | `HIBERNATE_FORMAT_SQL` | Pretty-print SQL in logs         | Boolean | `true`  | No       |             |               | `false`    | Disable in production; Logbook captures formatted payloads |
 
 ---

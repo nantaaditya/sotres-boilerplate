@@ -162,7 +162,7 @@ Rule of thumb: downstream `client-connect-time-out + client-read-time-out` (and 
 | `client-write-time-out`, `time-unit` | — | **nothing** | Bound, not used by `BaseClient`. |
 
 **Adding a second downstream client:** add `client.configurations.<name>`, an `apps.retry.configurations.<name>` block if
-you want retry, and create a class extending `BaseClient` that calls `createRestSender("<name>", …)` — copy
+you want retry, and create a class extending `BaseClient` that calls `createRestSender("<name>", …)` (`final`, not overridable) — copy
 `TransactionClient`. The `<name>` must match across the three places.
 
 ### 3.5 `apps.async`, `apps.bulkhead`, `apps.cache`
@@ -1033,6 +1033,8 @@ Ordered roughly by how likely they are to cost you a day.
 
 - Build/verify: `JAVA_HOME=~/.sdkman/candidates/java/25-tem mvn -o verify` (~2–3 min). E2E tests use Testcontainers Postgres → **Docker must be running**.
 - JaCoCo gate: INSTRUCTION / BRANCH / LINE ≥ 85% in `verify`. A new handler/strategy/processor without tests will likely trip it.
+- PMD gate: `verify` fails on any violation of `config/pmd/ruleset-gate.xml`. The wider report, which never fails the
+  build: `mvn compile pmd:pmd -Dpmd.ruleset=config/pmd/ruleset-report.xml`.
 - Fast loop: `mvn -o -q test-compile`.
 - E2E harness: `src/test/.../e2e/support/` (`FakeIsoHost` simulates the switch, WireMock simulates the backend, `E2eTestConfig` registers a pass-through handler, `init.sql` /
   `callback-mode-init.sql` seed `system_properties`). Copy `IsoToRestE2eTest` for a happy-path test and `RestSenderRetryDeadLetterE2eTest` for dead letters.

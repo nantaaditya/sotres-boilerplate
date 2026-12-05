@@ -235,7 +235,8 @@ Query parameters:
 no `defaultAsyncTaskExecutor` qualifier, unlike the dead-letter/event-log endpoints below). The
 `200`/`data: true` response confirms only that the request was accepted, not that the ISO8583
 sign-on handshake actually completed; a downstream failure inside `sendMessage` is caught and
-logged, never surfaced back to the caller.
+logged, never surfaced back to the caller. The sign-on is then repeated every
+`SIGN_ON_RETRY_INTERVAL` until the host approves it; `/actuator/health` shows the resulting state.
 
 ---
 
@@ -313,7 +314,7 @@ the host approves. Failed echoes count towards `ECHO_MAX_FAILURE`.
 
 | Code  | Description                                                                                                                  |
 |-------|------------------------------------------------------------------------------------------------------------------------------|
-| `000` | success — `data` is `true` if the echo was sent, `false` if the client isn't connected/signed-on or the send was interrupted |
+| `000` | success — `data` is `true` only if the host approved the echo; see the responses above for `false`                           |
 | `999` | internal error                                                                                                               |
 
 **Note:** `sendEcho` never throws — a failed/skipped echo still returns HTTP 200 with `data: false`,

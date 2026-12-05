@@ -438,7 +438,7 @@ All values are injectable via environment variables. Defaults are shown; the ful
 | `DB_USER` | `postgres` | Database username |
 | `DB_PASS` | `changeme` | Database password |
 | `DB_POOL_MAX_SIZE` | `10` | HikariCP maximum pool size |
-| `DB_POOL_MIN_IDLE` | `5` | HikariCP minimum idle connections |
+| `DB_POOL_MIN_IDLE` | `10` | HikariCP minimum idle connections |
 
 ### ISO 8583
 
@@ -539,7 +539,7 @@ mvn spring-boot:run
 **Run tests**
 ```bash
 mvn test                 # unit + component tests
-mvn verify                # full suite incl. Testcontainers e2e; enforces 85% JaCoCo coverage
+mvn verify                # full suite incl. Testcontainers e2e; enforces 85% JaCoCo coverage and the PMD gate
 ```
 
 ---
