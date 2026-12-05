@@ -1,0 +1,54 @@
+@startuml
+autonumber
+title ISO 8583 network management: connect, sign on, echo, sign off
+
+participant "ConnectionMonitor" as Monitor
+participant "SignOnManager" as SignOn
+participant "NetworkService" as Service
+participant "NetworkProcessor-\nParticipant" as NPP
+participant "ISO Server\n(switch/host)" as Server
+
+== Connection established or re-established ==
+Monitor -> SignOn: onConnected(channel)
+loop every SIGN_ON_RETRY_INTERVAL until approved
+  SignOn -> Server: 0800 DE70=001 (new DE11)
+end
+Server -> NPP: 0810 DE70=001
+NPP -> SignOn: onReply(DE11, DE39)
+note right of SignOn
+  counts only for an unanswered attempt;
+  DE39=00 signs on and stops the retry
+end note
+
+== Signed on: echo ==
+loop every ECHO_INTERVAL
+  Service -> Server: 0800 DE70=301
+  Server -> NPP: 0810 DE70=301
+  NPP -> Service: reply, matched on DE11 (EchoTracker)
+  Service -> SignOn: onEchoResult(approved?)
+end
+note right of SignOn
+  after ECHO_MAX_FAILURE failures in a row:
+  signed off, unhealthy, sign on repeated
+end note
+Monitor -> Server: 0800 DE70=301 after NETWORK_IDLE_TIMEOUT\nof silence (reply not tracked)
+
+== Sign off (internal API or host) ==
+alt from the internal API
+  Service -> SignOn: signOff()
+  Service -> Server: 0800 DE70=002
+else from the host
+  Server -> NPP: 0800 DE70=002
+  NPP -> SignOn: signOff()
+  NPP -> Server: 0810 approved
+end
+note right of SignOn
+  TCP stays open; transactions are rejected.
+  Only a manual sign on or a sign on request
+  from the host lifts it, also after a reconnect.
+end note
+
+== Connection lost ==
+Monitor -> SignOn: onDisconnected()
+note right of SignOn: retry stops, signed off;\nthe library reconnects every RECONNECT_INTERVAL
+@enduml

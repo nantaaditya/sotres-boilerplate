@@ -43,6 +43,7 @@ transformed by JSLT, POSTed to a REST backend, and the REST reply is converted b
                                     └► TransactionProcessorParticipant.onMessage
                                          • build RequestContext, compute selector
                                          • start Observation `iso.message` + span
+                                         • not signed on → DE39 91, stop here
                                          • hand off ─────────────┐
                                     ─────────────────────────────┼────────────────────
                                     virtual thread (isoTransactionAsyncTaskExecutor)

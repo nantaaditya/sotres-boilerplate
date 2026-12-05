@@ -11,6 +11,9 @@ participant "TransactionProcessor-\nParticipant" as TPP
 participant IsoFieldHelper as Helper
 
 App -> Client: sendWithCallback(request)
+alt not connected or not signed on
+  Client --> App: throws IllegalStateException\n(nothing is sent)
+end
 Client -> Registry: register(correlationId)
 Client -> Server: writeAndFlush (outgoing ISO 8583 request)
 Client --> App: returns immediately (fire-and-forget)

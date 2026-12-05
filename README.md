@@ -126,6 +126,10 @@ Covered end-to-end by `CallbackModeE2eTest` (asserts no second ISO message is wr
 
 ![](.diagram/sotres_outbound_response.png)
 
+#### 4. Network management (connect, sign on, echo, sign off)
+
+![](.diagram/sotres_network.png)
+
 ---
 
 ## Project Structure

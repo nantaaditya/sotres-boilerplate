@@ -11,6 +11,9 @@ participant "TransactionProcessor-\nParticipant" as TPP
 participant "TransactionResponse-\nParticipant" as TRP
 
 App -> Client: send(request, timeout)
+alt not connected or not signed on
+  Client --> App: throws IllegalStateException\n(nothing is sent)
+end
 Client -> Registry: register(correlationId) -> pending future
 Client -> Server: writeAndFlush (outgoing ISO 8583 request)
 activate Client
