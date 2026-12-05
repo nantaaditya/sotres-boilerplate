@@ -226,35 +226,6 @@ class IsoFieldHelperTest {
   }
 
   @Nested
-  @DisplayName("parse(String)")
-  class Parse {
-
-    @Test
-    @DisplayName("parses valid integer string to double")
-    void parse_integerString_returnsDouble() {
-      assertThat(IsoFieldHelper.parse("100000")).isEqualTo(100000.0);
-    }
-
-    @Test
-    @DisplayName("parses decimal string to double")
-    void parse_decimalString_returnsDouble() {
-      assertThat(IsoFieldHelper.parse("1000.50")).isEqualTo(1000.50);
-    }
-
-    @Test
-    @DisplayName("returns Double.MIN_VALUE for non-numeric string")
-    void parse_invalidString_returnsMinValue() {
-      assertThat(IsoFieldHelper.parse("not-a-number")).isEqualTo(Double.MIN_VALUE);
-    }
-
-    @Test
-    @DisplayName("returns Double.MIN_VALUE for empty string")
-    void parse_emptyString_returnsMinValue() {
-      assertThat(IsoFieldHelper.parse("")).isEqualTo(Double.MIN_VALUE);
-    }
-  }
-
-  @Nested
   @DisplayName("createSelector(String, String, Map)")
   class CreateSelector {
 

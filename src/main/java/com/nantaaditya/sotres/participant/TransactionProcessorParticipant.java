@@ -3,6 +3,7 @@ package com.nantaaditya.sotres.participant;
 import com.github.kpavlov.jreactive8583.IsoMessageListener;
 import com.nantaaditya.sotres.helper.HealthCheckHelper;
 import com.nantaaditya.sotres.helper.IsoFieldHelper;
+import com.nantaaditya.sotres.helper.IsoFields;
 import com.nantaaditya.sotres.helper.IsoMessageLoggerHelper;
 import com.nantaaditya.sotres.helper.IsoObservationContext;
 import com.nantaaditya.sotres.helper.IsoResponseSender;
@@ -43,7 +44,6 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import lombok.extern.log4j.Log4j2;
-import org.apache.commons.lang3.StringUtils;
 import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Lazy;
@@ -199,9 +199,10 @@ public class TransactionProcessorParticipant
     if (!healthCheckHelper.isSignedOn()) {
       return Optional.of(IsoResponseCode.LINK_DOWN);
     }
-    boolean wellFormed = StringUtils.isNumeric(IsoFieldHelper.getField(isoMessage, 4))
-        && IsoFieldHelper.hasProductIndicator(isoMessage)
-        && RequestContextHelper.hasReadableFee(isoMessage);
+    IsoFields fields = IsoFields.of(isoMessage);
+    boolean wellFormed = fields.hasNumericAmount()
+        && fields.hasProductIndicator()
+        && fields.hasReadableFee();
     return wellFormed ? Optional.empty() : Optional.of(IsoResponseCode.FORMAT_ERROR);
   }
 

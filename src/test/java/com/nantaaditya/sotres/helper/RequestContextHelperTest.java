@@ -216,41 +216,41 @@ class RequestContextHelperTest {
   }
 
   @Nested
-  @DisplayName("convertAmount(double, int)")
+  @DisplayName("convertAmount(BigDecimal, int)")
   class ConvertAmount {
 
     @Test
     @DisplayName("moves decimal left by fractionDigit for a standard amount")
     void convertAmount_twoFractionDigits_movesDecimalLeft2() {
-      BigDecimal result = RequestContextHelper.convertAmount(100000.0, 2);
+      BigDecimal result = RequestContextHelper.convertAmount(new BigDecimal("100000"), 2);
       assertThat(result).isEqualByComparingTo(new BigDecimal("1000.00"));
     }
 
     @Test
     @DisplayName("moves decimal left by 3 for currencies with 3 fraction digits")
     void convertAmount_threeFractionDigits_movesDecimalLeft3() {
-      BigDecimal result = RequestContextHelper.convertAmount(1000000.0, 3);
+      BigDecimal result = RequestContextHelper.convertAmount(new BigDecimal("1000000"), 3);
       assertThat(result).isEqualByComparingTo(new BigDecimal("1000.00"));
     }
 
     @Test
     @DisplayName("returns zero when amount is 0")
     void convertAmount_zeroAmount_returnsZero() {
-      BigDecimal result = RequestContextHelper.convertAmount(0.0, 2);
+      BigDecimal result = RequestContextHelper.convertAmount(BigDecimal.ZERO, 2);
       assertThat(result).isEqualByComparingTo(BigDecimal.ZERO);
     }
 
     @Test
     @DisplayName("returns zero when fractionDigit is less than 1")
     void convertAmount_zeroFractionDigit_returnsZero() {
-      BigDecimal result = RequestContextHelper.convertAmount(50000.0, 0);
+      BigDecimal result = RequestContextHelper.convertAmount(new BigDecimal("50000"), 0);
       assertThat(result).isEqualByComparingTo(BigDecimal.ZERO);
     }
 
     @Test
     @DisplayName("result always has scale of 2 after HALF_UP rounding")
     void convertAmount_anyValidInput_scaleIsTwo() {
-      BigDecimal result = RequestContextHelper.convertAmount(100001.0, 2);
+      BigDecimal result = RequestContextHelper.convertAmount(new BigDecimal("100001"), 2);
       assertThat(result.scale()).isEqualTo(2);
     }
   }
