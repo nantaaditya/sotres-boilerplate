@@ -391,7 +391,7 @@
         </configuration>
       </plugin>
       <!-- PMD gate: `mvn verify` fails on new violations. Existing ones are baselined in
-           config/pmd/exclude-baseline.properties, see docs/CODE_HEALTH_PLAN.md.
+           config/pmd/exclude-baseline.properties.
            Full report: mvn compile pmd:pmd -Dpmd.ruleset=config/pmd/ruleset-report.xml -Dpmd.baseline= -->
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
