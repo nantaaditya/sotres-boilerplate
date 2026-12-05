@@ -30,7 +30,7 @@ public class BaseClient {
    *     for the shared {@code RestSenderRetryListener} to read back), or {@code null} when
    *     {@code retryTemplate} is {@code null}
    */
-  protected RestSender createRestSender(String name, Logbook logbook,
+  protected final RestSender createRestSender(String name, Logbook logbook,
       ClientConfiguration clientConfiguration, RetryTemplate retryTemplate,
       RetryConfiguration retryConfiguration) {
     RestSender.Builder builder = new RestSender.Builder(

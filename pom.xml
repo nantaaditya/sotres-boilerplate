@@ -40,7 +40,6 @@
     <maven-pmd-plugin.version>3.28.0</maven-pmd-plugin.version>
     <pmd.version>7.30.0</pmd.version>
     <pmd.ruleset>config/pmd/ruleset-gate.xml</pmd.ruleset>
-    <pmd.baseline>config/pmd/exclude-baseline.properties</pmd.baseline>
     <springdoc.version>3.1.1</springdoc.version>
     <spring-retry.version>2.0.13</spring-retry.version>
     <testcontainers.version>1.21.4</testcontainers.version>
@@ -390,9 +389,8 @@
           </excludes>
         </configuration>
       </plugin>
-      <!-- PMD gate: `mvn verify` fails on new violations. Existing ones are baselined in
-           config/pmd/exclude-baseline.properties.
-           Full report: mvn compile pmd:pmd -Dpmd.ruleset=config/pmd/ruleset-report.xml -Dpmd.baseline= -->
+      <!-- PMD gate: `mvn verify` fails on any violation.
+           Full report: mvn compile pmd:pmd -Dpmd.ruleset=config/pmd/ruleset-report.xml -->
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-pmd-plugin</artifactId>
@@ -401,7 +399,6 @@
           <rulesets>
             <ruleset>${pmd.ruleset}</ruleset>
           </rulesets>
-          <excludeFromFailureFile>${pmd.baseline}</excludeFromFailureFile>
           <targetJdk>${java.version}</targetJdk>
           <printFailingErrors>true</printFailingErrors>
           <skipPmdError>false</skipPmdError>
