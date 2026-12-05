@@ -165,6 +165,11 @@ public class TransactionProcessorParticipant
         return true;
       }
 
+      if (isUnlistedReply(isoMessage, isoCategory)) {
+        dropUnlistedReply(isoMessage, requestContext, observation, span);
+        return false;
+      }
+
       Optional<IsoResponseCode> refusal = findRefusal(isoMessage);
       if (refusal.isPresent()) {
         refuse(ctx, isoMessage, requestContext, observation, span, refusal.get());
@@ -189,6 +194,28 @@ public class TransactionProcessorParticipant
     }
 
     return false;
+  }
+
+  // a response MTI that no callback selector claimed
+  private static boolean isUnlistedReply(IsoMessage isoMessage, IsoCategory isoCategory) {
+    return IsoFieldHelper.isMTIResponse(isoMessage.getType())
+        && (isoCategory == null || IsoCategory.EXTERNAL_REQUEST == isoCategory);
+  }
+
+  // Nothing is written back: the response to a response carries a request MTI (0210 would become
+  // the advice 0220). The code only marks the log and the observation.
+  private void dropUnlistedReply(IsoMessage isoMessage, RequestContext requestContext,
+      Observation observation, Span span) {
+
+    String code = IsoResponseCode.UNABLE_TO_ROUTE_TRANSACTION.getCode();
+    log.error(AppLogMessage.message("#Transaction - unregistered reply {} with RRN {} dropped [{}]",
+        requestContext.getSelector(), requestContext.getRrn(), code));
+    isoMessageLoggerHelper.logIsoMessage(isoMessage, IsoMessageLoggerHelper.INCOMING_ISO);
+    ObservationHelper.createTransactionContext(observation, requestContext.getRrn(),
+        requestContext.getIsoFeatureConstant());
+    ObservationHelper.observeResponse(observation, code, null);
+    observation.stop();
+    span.end();
   }
 
   // only requests are refused: replies still pass, what we sent may already have been processed

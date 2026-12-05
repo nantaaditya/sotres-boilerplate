@@ -146,6 +146,21 @@ class CallbackModeE2eTest extends BaseIntegrationTest {
         .isTrue();
   }
 
+  @Test
+  @DisplayName("a reply on a selector that is not registered is neither answered nor forwarded")
+  void unlistedReply_isNotAnswered() throws InterruptedException {
+    String rrn = "RRN000000202";
+    IsoMessage request = IsoMessages.authRequest(
+        "4111111111111111", "970000", 150000, nextStan(), rrn, "E999");
+
+    ISO_HOST.send(IsoMessages.callbackReply(request, "E999", "00"));
+
+    assertThat(ISO_HOST.noFrameContaining(rrn, Duration.ofSeconds(3)))
+        .as("nothing is written back for an unlisted reply")
+        .isTrue();
+    assertThat(DOWNSTREAM.getAllServeEvents()).isEmpty();
+  }
+
   private static String str(IsoMessage message, int field) {
     return message.getField(field) == null ? null : message.getField(field).toString();
   }

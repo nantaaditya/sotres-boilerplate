@@ -9,12 +9,14 @@ import com.nantaaditya.sotres.model.constant.PackagerConstant;
 import com.solab.iso8583.IsoMessage;
 import com.solab.iso8583.IsoType;
 import io.netty.bootstrap.ServerBootstrap;
+import io.netty.buffer.ByteBuf;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.ChannelPipeline;
 import java.io.IOException;
 import java.net.ServerSocket;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -39,6 +41,7 @@ public final class FakeIsoHost {
   private volatile boolean isAnswering = true;
   private final AtomicReference<Channel> clientChannel = new AtomicReference<>();
   private final BlockingQueue<IsoMessage> received = new LinkedBlockingQueue<>();
+  private final BlockingQueue<String> frames = new LinkedBlockingQueue<>();
 
   public FakeIsoHost() {
     this.port = freePort();
@@ -56,6 +59,7 @@ public final class FakeIsoHost {
       @Override
       public void configurePipeline(ChannelPipeline pipeline, ServerConfiguration configuration) {
         pipeline.addLast("e2eCapture", new CaptureHandler());
+        pipeline.addBefore("iso8583Decoder", "e2eFrames", new FrameHandler());
       }
     });
   }
@@ -115,6 +119,23 @@ public final class FakeIsoHost {
   /** Discards anything received so far (e.g. sign-on / echo noise). */
   public void drain() {
     received.clear();
+    frames.clear();
+  }
+
+  /**
+   * Asserts that no frame holding {@code text} arrives within {@code timeout}. Reads the bytes before
+   * decoding, so it also sees message types the packager cannot parse.
+   */
+  public boolean noFrameContaining(String text, Duration timeout) throws InterruptedException {
+    long deadline = System.nanoTime() + timeout.toNanos();
+    while (System.nanoTime() < deadline) {
+      long remainingMs = Math.max(1, (deadline - System.nanoTime()) / 1_000_000);
+      String frame = frames.poll(remainingMs, TimeUnit.MILLISECONDS);
+      if (frame != null && frame.contains(text)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**
@@ -156,6 +177,16 @@ public final class FakeIsoHost {
     boolean isEcho = request.getField(70) != null && "301".equals(request.getField(70).toString());
     response.setValue(39, isEcho ? echoResponseCode : "00", IsoType.ALPHA, 2);
     ctx.writeAndFlush(response);
+  }
+
+  private final class FrameHandler extends ChannelInboundHandlerAdapter {
+    @Override
+    public void channelRead(ChannelHandlerContext ctx, Object msg) throws Exception {
+      if (msg instanceof ByteBuf bytes) {
+        frames.offer(bytes.toString(StandardCharsets.ISO_8859_1));
+      }
+      super.channelRead(ctx, msg);
+    }
   }
 
   private final class CaptureHandler extends ChannelInboundHandlerAdapter {

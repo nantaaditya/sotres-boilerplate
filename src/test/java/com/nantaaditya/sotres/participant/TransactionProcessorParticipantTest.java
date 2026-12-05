@@ -8,6 +8,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
@@ -16,6 +17,8 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.nantaaditya.sotres.model.constant.IsoCategory;
+import com.nantaaditya.sotres.helper.IsoFields;
 import com.nantaaditya.sotres.helper.HealthCheckHelper;
 import com.nantaaditya.sotres.helper.IsoMessageLoggerHelper;
 import com.nantaaditya.sotres.helper.IsoResponseSender;
@@ -54,6 +57,7 @@ import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.Semaphore;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -432,6 +436,7 @@ class TransactionProcessorParticipantTest {
     @SuppressWarnings("unchecked")
     void replyWithUnreadableFee_isSentDownstream() {
       when(msg.getType()).thenReturn(0x210);
+      lenient().when(attr.get()).thenReturn(IsoCategory.SUCCESS);
       IsoValue<Object> fee = isoValue("X00000100");
       lenient().when(msg.getField(28)).thenReturn(fee);
 
@@ -469,6 +474,45 @@ class TransactionProcessorParticipantTest {
       verify(isoResponseSender)
           .sendResponseWithObservation(any(ParticipantContext.class), eq("30"), isNull());
       verify(senderProtocolStrategy, never()).send(any(), any(), any());
+    }
+  }
+
+  @Nested
+  @DisplayName("onMessage — unlisted reply")
+  class UnlistedReply {
+
+    @ParameterizedTest
+    @ValueSource(ints = {0x110, 0x210, 0x430})
+    @DisplayName("is neither answered nor handed to a handler")
+    @SuppressWarnings("unchecked")
+    void unlistedReply_goesNoFurther(int mti) {
+      when(msg.getType()).thenReturn(mti);
+      lenient().when(attr.get()).thenReturn(IsoCategory.EXTERNAL_REQUEST);
+      String selector = IsoFields.of(msg).selector();
+      lenient().when(routableHandler.getSelectors()).thenReturn(Set.of(selector));
+
+      boolean result = buildParticipant(List.of(routableHandler), new Semaphore(1)).onMessage(ctx, msg);
+
+      assertThat(result).isFalse();
+      verify(routableHandler, never()).execute(any());
+      verify(senderProtocolStrategy, never()).send(any(), any(), any());
+      verifyNoInteractions(isoResponseSender);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = IsoCategory.class, names = {"SUCCESS", "LATE_RESPONSE", "ORPHAN"})
+    @DisplayName("a registered callback reply still reaches its handler")
+    @SuppressWarnings("unchecked")
+    void callbackReply_isForwarded(IsoCategory category) {
+      when(msg.getType()).thenReturn(0x210);
+      lenient().when(attr.get()).thenReturn(category);
+      String selector = IsoFields.of(msg).selector();
+      when(routableHandler.getSelectors()).thenReturn(Set.of(selector));
+      when(routableHandler.execute(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+      buildParticipant(List.of(routableHandler), new Semaphore(1)).onMessage(ctx, msg);
+
+      verify(senderProtocolStrategy).send(any(), any(), any());
     }
   }
 
@@ -622,6 +666,7 @@ class TransactionProcessorParticipantTest {
     @SuppressWarnings("unchecked")
     void onMessage_executorRejectsReply_writesNothing(int mti) {
       when(msg.getType()).thenReturn(mti);
+      when(attr.get()).thenReturn(IsoCategory.SUCCESS);
       Executor rejectingExecutor = mock(Executor.class);
       doThrow(new RejectedExecutionException("pool saturated"))
           .when(rejectingExecutor).execute(any());
