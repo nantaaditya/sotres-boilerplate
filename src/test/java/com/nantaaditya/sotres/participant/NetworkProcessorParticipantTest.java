@@ -1,7 +1,9 @@
 package com.nantaaditya.sotres.participant;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -13,11 +15,24 @@ import com.solab.iso8583.IsoMessage;
 import com.solab.iso8583.IsoType;
 import com.solab.iso8583.IsoValue;
 import io.netty.channel.ChannelHandlerContext;
+import java.time.Duration;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.apache.logging.log4j.Level;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.LogEvent;
+import org.apache.logging.log4j.core.LoggerContext;
+import org.apache.logging.log4j.core.appender.AbstractAppender;
+import org.apache.logging.log4j.core.config.Property;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -250,8 +265,96 @@ class NetworkProcessorParticipantTest {
   }
 
   @Nested
-  @DisplayName("unknown NIC")
-  class UnknownNic {
+  @DisplayName("health state around network management messages")
+  class HealthState {
 
+    @Test
+    @DisplayName("sign off clears isSignedOn before the reply is sent")
+    void signOff_request_clearsSignedOnBeforeReplying() {
+      healthCheckHelper.setIsSignedOn(true);
+      when(msg.getType()).thenReturn(0x800);
+      when(msg.getField(70)).thenReturn(isoValue("002"));
+      AtomicBoolean signedOnWhileReplying = new AtomicBoolean(true);
+      doAnswer(_ -> {
+        signedOnWhileReplying.set(healthCheckHelper.isSignedOn());
+        return null;
+      }).when(isoResponseSender).sendResponse(ctx, msg, "00");
+
+      participant.onMessage(ctx, msg);
+
+      assertThat(signedOnWhileReplying).isFalse();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"301", "201"})
+    @DisplayName("echo and cut over leave health state untouched")
+    void echoAndCutOver_request_keepHealthState(String nic) {
+      healthCheckHelper.setIsSignedOn(true);
+      healthCheckHelper.setIsHealthy(true);
+      when(msg.getType()).thenReturn(0x800);
+      when(msg.getField(70)).thenReturn(isoValue(nic));
+
+      participant.onMessage(ctx, msg);
+
+      assertThat(healthCheckHelper.isSignedOn()).isTrue();
+      assertThat(healthCheckHelper.isHealthy()).isTrue();
+    }
+  }
+
+  @Nested
+  @DisplayName("unexpected MTI")
+  class UnexpectedMti {
+
+    private LoggerContext loggerContext;
+    private CapturingAppender appender;
+
+    // attached to the root LoggerConfig on purpose, see InboundApiLoggingE2eTest
+    @BeforeEach
+    void attachAppender() {
+      loggerContext = (LoggerContext) LogManager.getContext(false);
+      appender = new CapturingAppender();
+      appender.start();
+      loggerContext.getConfiguration().getRootLogger().addAppender(appender, null, null);
+      loggerContext.updateLoggers();
+    }
+
+    @AfterEach
+    void detachAppender() {
+      loggerContext.getConfiguration().getRootLogger().removeAppender(appender.getName());
+      loggerContext.updateLoggers();
+      appender.stop();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"001", "002", "301", "201"})
+    @DisplayName("logs a warning and sends no reply")
+    void unexpectedMti_logsWarningWithoutReply(String nic) {
+      when(msg.getType()).thenReturn(0x820);
+      when(msg.getField(70)).thenReturn(isoValue(nic));
+
+      participant.onMessage(ctx, msg);
+
+      // loggers are asynchronous, so the event can arrive after onMessage returns
+      await().atMost(Duration.ofSeconds(2)).untilAsserted(() ->
+          assertThat(appender.warnings).anyMatch(warning -> warning.contains("unexpected MTI")));
+      verify(isoResponseSender, never()).sendResponse(any(ChannelHandlerContext.class),
+          any(IsoMessage.class), any(String.class));
+    }
+  }
+
+  private static final class CapturingAppender extends AbstractAppender {
+
+    private final List<String> warnings = new CopyOnWriteArrayList<>();
+
+    CapturingAppender() {
+      super("network-log-capture", null, null, true, Property.EMPTY_ARRAY);
+    }
+
+    @Override
+    public void append(LogEvent event) {
+      if (Level.WARN.equals(event.getLevel())) {
+        warnings.add(event.getMessage().getFormattedMessage());
+      }
+    }
   }
 }

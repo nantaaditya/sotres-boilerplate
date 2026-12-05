@@ -45,74 +45,57 @@ public class NetworkProcessorParticipant implements IsoMessageListener<IsoMessag
     } else if (StringUtils.equals(nic, NetworkInformationCode.LOGOFF.getCode())) {
       handleSignOff(channelHandlerContext, isoMessage);
     } else if (StringUtils.equals(nic, NetworkInformationCode.ECHO.getCode())) {
-      handleEcho(channelHandlerContext, isoMessage);
+      acknowledge(channelHandlerContext, isoMessage, "echo");
     } else if (StringUtils.equals(nic, NetworkInformationCode.CUTOVER.getCode())) {
-      handleCutOver(channelHandlerContext, isoMessage);
+      acknowledge(channelHandlerContext, isoMessage, "cut over");
     }
     return false;
   }
 
   private void handleSignOn(ChannelHandlerContext channelHandlerContext, IsoMessage isoMessage) {
     switch (isoMessage.getType()) {
-      case 0x800: {
+      case 0x800 -> {
         log.info(AppLogMessage.message("#Network - got message sign on request"));
         healthCheckHelper.setIsSignedOn(true);
         healthCheckHelper.setIsHealthy(true);
 
-        isoResponseSender.sendResponse(channelHandlerContext, isoMessage, IsoResponseCode.APPROVED.getCode());
-        break;
+        sendApproved(channelHandlerContext, isoMessage);
       }
-      case 0x810: {
+      case 0x810 -> {
         log.info(AppLogMessage.message("#Network - got message sign on response"));
         healthCheckHelper.setIsSignedOn(isSuccess(isoMessage));
         healthCheckHelper.setIsHealthy(isSuccess(isoMessage));
-        break;
       }
+      default -> warnUnexpectedType(isoMessage);
     }
   }
 
   private void handleSignOff(ChannelHandlerContext channelHandlerContext, IsoMessage isoMessage) {
+    // cleared first, so we stop counting as signed on before the peer sees the reply
     healthCheckHelper.setIsSignedOn(false);
+    acknowledge(channelHandlerContext, isoMessage, "sign off");
+  }
 
+  // network management messages that need nothing beyond approving a request
+  private void acknowledge(ChannelHandlerContext channelHandlerContext, IsoMessage isoMessage,
+      String operation) {
     switch (isoMessage.getType()) {
-      case 0x800: {
-        log.info(AppLogMessage.message("#Network - got message sign off request"));
-        isoResponseSender.sendResponse(channelHandlerContext, isoMessage, IsoResponseCode.APPROVED.getCode());
-        break;
+      case 0x800 -> {
+        log.info(AppLogMessage.message("#Network - got message {} request", operation));
+        sendApproved(channelHandlerContext, isoMessage);
       }
-      case 0x810: {
-        log.info(AppLogMessage.message("#Network - got message sign off response"));
-        break;
-      }
+      case 0x810 -> log.info(AppLogMessage.message("#Network - got message {} response", operation));
+      default -> warnUnexpectedType(isoMessage);
     }
   }
 
-  private void handleEcho(ChannelHandlerContext channelHandlerContext, IsoMessage isoMessage) {
-    switch (isoMessage.getType()) {
-      case 0x800: {
-        log.info(AppLogMessage.message("#Network - got message echo request"));
-        isoResponseSender.sendResponse(channelHandlerContext, isoMessage, IsoResponseCode.APPROVED.getCode());
-        break;
-      }
-      case 0x810: {
-        log.info(AppLogMessage.message("#Network - got message echo response"));
-        break;
-      }
-    }
+  private void sendApproved(ChannelHandlerContext channelHandlerContext, IsoMessage isoMessage) {
+    isoResponseSender.sendResponse(channelHandlerContext, isoMessage, IsoResponseCode.APPROVED.getCode());
   }
 
-  private void handleCutOver(ChannelHandlerContext channelHandlerContext, IsoMessage isoMessage) {
-    switch (isoMessage.getType()) {
-      case 0x800: {
-        log.info(AppLogMessage.message("#Network - got message cut over request"));
-        isoResponseSender.sendResponse(channelHandlerContext, isoMessage, IsoResponseCode.APPROVED.getCode());
-        break;
-      }
-      case 0x810: {
-        log.info(AppLogMessage.message("#Network - got message cut over response"));
-        break;
-      }
-    }
+  private void warnUnexpectedType(IsoMessage isoMessage) {
+    log.warn(AppLogMessage.message("#Network - ignoring message with unexpected MTI {}",
+        Integer.toHexString(isoMessage.getType())));
   }
 
   private boolean isSuccess(IsoMessage isoMessage) {
