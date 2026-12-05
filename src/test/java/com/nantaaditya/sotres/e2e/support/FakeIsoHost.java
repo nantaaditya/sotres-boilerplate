@@ -35,6 +35,7 @@ public final class FakeIsoHost {
   private final int port;
   private final Iso8583Server<IsoMessage> server;
   private final MessageFactory<IsoMessage> messageFactory;
+  private volatile String echoResponseCode = "00";
   private final AtomicReference<Channel> clientChannel = new AtomicReference<>();
   private final BlockingQueue<IsoMessage> received = new LinkedBlockingQueue<>();
 
@@ -69,6 +70,11 @@ public final class FakeIsoHost {
 
   public void stop() {
     server.shutdown();
+  }
+
+  /** Response code given to the application's echoes from now on. */
+  public void answerEchoesWith(String responseCode) {
+    echoResponseCode = responseCode;
   }
 
   /** True once the application has established its TCP connection. */
@@ -141,7 +147,8 @@ public final class FakeIsoHost {
   // like a real host: network requests (sign on, echo) are approved
   private void approve(ChannelHandlerContext ctx, IsoMessage request) {
     IsoMessage response = messageFactory.createResponse(request);
-    response.setValue(39, "00", IsoType.ALPHA, 2);
+    boolean isEcho = request.getField(70) != null && "301".equals(request.getField(70).toString());
+    response.setValue(39, isEcho ? echoResponseCode : "00", IsoType.ALPHA, 2);
     ctx.writeAndFlush(response);
   }
 

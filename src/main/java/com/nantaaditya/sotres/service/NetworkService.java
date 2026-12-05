@@ -1,5 +1,11 @@
 package com.nantaaditya.sotres.service;
 
+import com.nantaaditya.sotres.model.constant.IsoResponseCode;
+import com.nantaaditya.sotres.helper.IsoFieldHelper;
+import com.nantaaditya.sotres.helper.EchoTracker;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.CompletableFuture;
 import com.nantaaditya.sotres.helper.EnhancedIsoClient;
 import com.nantaaditya.sotres.helper.HealthCheckHelper;
 import com.nantaaditya.sotres.helper.IsoMessageLoggerHelper;
@@ -25,6 +31,7 @@ public class NetworkService {
   private final EnhancedIsoClient enhancedIsoClient;
   private final HealthCheckHelper healthCheckHelper;
   private final SignOnManager signOnManager;
+  private final EchoTracker echoTracker;
   private final MessageFactoryHelper messageFactoryHelper;
   private final IsoMessageLoggerHelper isoMessageLoggerHelper;
   private final IsoMessageProperties isoMessageProperties;
@@ -32,11 +39,13 @@ public class NetworkService {
 
   public NetworkService(EnhancedIsoClient enhancedIsoClient, MessageFactoryHelper messageFactoryHelper,
       HealthCheckHelper healthCheckHelper, IsoMessageProperties isoMessageProperties,
-      IsoMessageLoggerHelper isoMessageLoggerHelper, SignOnManager signOnManager) {
+      IsoMessageLoggerHelper isoMessageLoggerHelper, SignOnManager signOnManager,
+      EchoTracker echoTracker) {
 
     this.enhancedIsoClient = enhancedIsoClient;
     this.healthCheckHelper = healthCheckHelper;
     this.signOnManager = signOnManager;
+    this.echoTracker = echoTracker;
     this.isoMessageProperties = isoMessageProperties;
     this.messageFactoryHelper = messageFactoryHelper;
     this.isoMessageLoggerHelper = isoMessageLoggerHelper;
@@ -70,20 +79,53 @@ public class NetworkService {
     sendMessage(NetworkInformationCode.LOGOFF, "log off");
   }
 
+  /**
+   * Sends an echo and waits for its reply.
+   *
+   * <p>Must run on a worker thread — never the Netty event loop, which delivers the reply.
+   *
+   * @return true only if the host approved it
+   */
   public boolean sendEcho() {
-    try {
-      if (enhancedIsoClient.isConnected() && healthCheckHelper.isSignedOn()) {
-        IsoMessage request = constructMessage(NetworkInformationCode.ECHO);
-        isoMessageLoggerHelper.logIsoMessage(request, IsoMessageLoggerHelper.OUTGOING_ISO);
-        enhancedIsoClient.send(request, isoMessageProperties.network().timeOut(), TimeUnit.MILLISECONDS);
-        return true;
-      }
+    if (!enhancedIsoClient.isConnected() || !healthCheckHelper.isSignedOn()) {
       return false;
+    }
+    long session = signOnManager.session();
+    IsoMessage request = constructMessage(NetworkInformationCode.ECHO);
+    String stan = IsoFieldHelper.getField(request, 11);
+    CompletableFuture<String> reply = echoTracker.expect(stan);
+    try {
+      boolean isApproved = awaitApproval(request, reply);
+      signOnManager.onEchoResult(session, isApproved);
+      return isApproved;
     } catch (InterruptedException e) {
+      // shutting down, says nothing about the host
       Thread.currentThread().interrupt();
       log.error(AppLogMessage.message("#Network - send echo failed. with message : {}", e.getMessage()).error(e));
       return false;
+    } finally {
+      echoTracker.forget(stan);
     }
+  }
+
+  private boolean awaitApproval(IsoMessage request, CompletableFuture<String> reply)
+      throws InterruptedException {
+    long timeOut = isoMessageProperties.network().timeOut();
+    try {
+      isoMessageLoggerHelper.logIsoMessage(request, IsoMessageLoggerHelper.OUTGOING_ISO);
+      enhancedIsoClient.send(request, timeOut, TimeUnit.MILLISECONDS);
+      String responseCode = reply.get(timeOut, TimeUnit.MILLISECONDS);
+      if (IsoResponseCode.APPROVED.getCode().equals(responseCode)) {
+        return true;
+      }
+      log.warn(AppLogMessage.message("#Network - echo declined with response code {}",
+          String.valueOf(responseCode)));
+    } catch (TimeoutException e) {
+      log.warn(AppLogMessage.message("#Network - no echo response within {} ms", timeOut).error(e));
+    } catch (ExecutionException | RuntimeException e) {
+      log.error(AppLogMessage.message("#Network - echo could not be sent").error(e));
+    }
+    return false;
   }
 
   private void sendMessage(NetworkInformationCode nic, String message) {

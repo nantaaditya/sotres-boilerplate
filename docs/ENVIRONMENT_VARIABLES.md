@@ -114,6 +114,7 @@ Before deploying to production, verify:
 | `ECHO_INTERVAL`                     | Heartbeat interval (ms)                         | Long (ms) | `30000`     | No       |             |               |                     | Default 30 seconds; increase if upstream complains |
 | `AUTO_SIGN_ON_ENABLED`              | Send sign-on after every (re)connect            | Boolean   | `true`      | No       |             |               |                     | Disabled: no transactions until someone signs on   |
 | `SIGN_ON_RETRY_INTERVAL`            | Resend sign-on until approved (ms)              | Long (ms) | `15000`     | No       |             |               |                     | Must be above 0                                    |
+| `ECHO_MAX_FAILURE`                  | Failed echoes in a row before signing on again  | Integer   | `3`         | No       |             |               |                     | An echo waits `TIME_OUT_SECOND` for its reply      |
 
 ---
 

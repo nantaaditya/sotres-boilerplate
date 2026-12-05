@@ -1,5 +1,6 @@
 package com.nantaaditya.sotres.e2e;
 
+import com.nantaaditya.sotres.service.NetworkService;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
@@ -24,6 +25,9 @@ class NetworkSignOnE2eTest extends SharedInfraE2eTestBase {
 
   @Autowired
   MessageFactoryHelper messageFactoryHelper;
+
+  @Autowired
+  NetworkService networkService;
 
   @Test
   @DisplayName("an approved 0810 without DE48 signs the application on")
@@ -59,6 +63,27 @@ class NetworkSignOnE2eTest extends SharedInfraE2eTestBase {
       ISO_HOST.send(networkRequest("001"));
       await().atMost(Duration.ofSeconds(5)).until(healthCheckHelper::isSignedOn);
     }
+  }
+
+  @Test
+  @DisplayName("echoes are answered through the pipeline; declined ones lead to a new sign on")
+  void declinedEchoes_signOnAgain() throws InterruptedException {
+    await().atMost(Duration.ofSeconds(10)).until(healthCheckHelper::isSignedOn);
+    assertThat(networkService.sendEcho()).isTrue();
+    ISO_HOST.drain();
+    ISO_HOST.answerEchoesWith("96");
+    try {
+      for (int i = 0; i < 3; i++) {
+        assertThat(networkService.sendEcho()).isFalse();
+      }
+    } finally {
+      ISO_HOST.answerEchoesWith("00");
+    }
+
+    assertThat(ISO_HOST.awaitMessage(
+        m -> "001".equals(IsoFieldHelper.getField(m, 70)), Duration.ofSeconds(10)))
+        .as("new sign on").isNotNull();
+    await().atMost(Duration.ofSeconds(5)).until(healthCheckHelper::isSignedOn);
   }
 
   private IsoMessage networkRequest(String code) {

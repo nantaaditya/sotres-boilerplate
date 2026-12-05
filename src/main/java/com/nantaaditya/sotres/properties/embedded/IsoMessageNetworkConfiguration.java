@@ -6,6 +6,7 @@ public record IsoMessageNetworkConfiguration(
     boolean scheduledEchoEnabled,
     int echoInterval,
     boolean autoSignOnEnabled,
-    int signOnRetryInterval
+    int signOnRetryInterval,
+    int echoMaxFailure
 ) {
 }

@@ -1,5 +1,6 @@
 package com.nantaaditya.sotres.participant;
 
+import com.nantaaditya.sotres.helper.EchoTracker;
 import com.github.kpavlov.jreactive8583.IsoMessageListener;
 import com.nantaaditya.sotres.helper.IsoFieldHelper;
 import com.nantaaditya.sotres.helper.IsoMessageLoggerHelper;
@@ -23,6 +24,7 @@ import org.springframework.stereotype.Component;
 public class NetworkProcessorParticipant implements IsoMessageListener<IsoMessage> {
 
   private final SignOnManager signOnManager;
+  private final EchoTracker echoTracker;
   private final IsoMessageLoggerHelper isoMessageLoggerHelper;
   private final IsoResponseSender isoResponseSender;
 
@@ -45,6 +47,10 @@ public class NetworkProcessorParticipant implements IsoMessageListener<IsoMessag
     } else if (StringUtils.equals(nic, NetworkInformationCode.LOGOFF.getCode())) {
       handleSignOff(channelHandlerContext, isoMessage);
     } else if (StringUtils.equals(nic, NetworkInformationCode.ECHO.getCode())) {
+      if (isoMessage.getType() == 0x810) {
+        echoTracker.onReply(IsoFieldHelper.getField(isoMessage, 11),
+            IsoFieldHelper.getField(isoMessage, 39));
+      }
       acknowledge(channelHandlerContext, isoMessage, "echo");
     } else if (StringUtils.equals(nic, NetworkInformationCode.CUTOVER.getCode())) {
       acknowledge(channelHandlerContext, isoMessage, "cut over");

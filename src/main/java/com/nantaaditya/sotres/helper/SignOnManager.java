@@ -31,6 +31,9 @@ public class SignOnManager {
   private Channel channel;
   private ScheduledFuture<?> retry;
   private boolean isSignedOff;
+  // changes whenever the sign on state is set, so that a late echo result cannot count against it
+  private long session;
+  private int echoFailures;
 
   /** The channel is passed in because the client does not expose it until after channelActive. */
   public void onConnected(Channel connected) {
@@ -49,8 +52,7 @@ public class SignOnManager {
     synchronized (lock) {
       stopRetry();
       channel = null;
-      healthCheckHelper.setIsSignedOn(false);
-      healthCheckHelper.setIsHealthy(false);
+      markSignedOn(false);
     }
   }
 
@@ -80,6 +82,7 @@ public class SignOnManager {
     synchronized (lock) {
       isSignedOff = true;
       stopRetry();
+      session++;
       healthCheckHelper.setIsSignedOn(false);
     }
   }
@@ -102,7 +105,43 @@ public class SignOnManager {
     }
   }
 
+  /** To be read before an echo is sent, and passed back with its result. */
+  public long session() {
+    synchronized (lock) {
+      return session;
+    }
+  }
+
+  /**
+   * Too many unanswered or declined echoes in a row mean the host no longer considers us signed on,
+   * or cannot be reached: sign on again. This is not a sign off.
+   */
+  public void onEchoResult(long echoSession, boolean isApproved) {
+    synchronized (lock) {
+      if (echoSession != session || !healthCheckHelper.isSignedOn()) {
+        return;
+      }
+      if (isApproved) {
+        echoFailures = 0;
+        return;
+      }
+      int maxFailure = isoMessageProperties.network().echoMaxFailure();
+      echoFailures++;
+      log.warn(AppLogMessage.message("#Network - echo failure {} of {}", echoFailures, maxFailure));
+      if (echoFailures >= maxFailure) {
+        log.warn(AppLogMessage.message("#Network - unhealthy after {} failed echoes, signing on again",
+            echoFailures));
+        markSignedOn(false);
+        if (channel != null) {
+          startSigningOn();
+        }
+      }
+    }
+  }
+
   private void markSignedOn(boolean isSignedOn) {
+    session++;
+    echoFailures = 0;
     healthCheckHelper.setIsSignedOn(isSignedOn);
     healthCheckHelper.setIsHealthy(isSignedOn);
   }

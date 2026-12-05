@@ -199,9 +199,82 @@ class SignOnManagerTest {
     assertThat(sentCount()).isEqualTo(1);
   }
 
+  @Test
+  @DisplayName("signs on again after too many failed echoes in a row")
+  void failedEchoes_signOnAgain() {
+    SignOnManager manager = signedOnManager();
+
+    manager.onEchoResult(manager.session(), false);
+    manager.onEchoResult(manager.session(), false);
+    assertThat(healthCheckHelper.isSignedOn()).isTrue();
+    assertThat(sentCount()).isZero();
+
+    manager.onEchoResult(manager.session(), false);
+
+    assertThat(healthCheckHelper.isSignedOn()).isFalse();
+    assertThat(healthCheckHelper.isHealthy()).isFalse();
+    assertThat(sentCount()).isEqualTo(1);
+    elapse(RETRY_MS);
+    assertThat(sentCount()).isEqualTo(1);
+  }
+
+  @Test
+  @DisplayName("an approved echo starts the count again")
+  void approvedEcho_resetsFailures() {
+    SignOnManager manager = signedOnManager();
+
+    manager.onEchoResult(manager.session(), false);
+    manager.onEchoResult(manager.session(), false);
+    manager.onEchoResult(manager.session(), true);
+    manager.onEchoResult(manager.session(), false);
+    manager.onEchoResult(manager.session(), false);
+
+    assertThat(healthCheckHelper.isSignedOn()).isTrue();
+  }
+
+  @Test
+  @DisplayName("echoes sent before the current sign on do not count against it")
+  void staleEchoes_areIgnored() {
+    SignOnManager manager = signedOnManager();
+    long previous = manager.session();
+    manager.onDisconnected();
+    manager.onConnected(channel);
+    manager.onReply("00");
+    sentCount();
+
+    for (int i = 0; i < 3; i++) {
+      manager.onEchoResult(previous, false);
+    }
+
+    assertThat(healthCheckHelper.isSignedOn()).isTrue();
+  }
+
+  @Test
+  @DisplayName("failed echoes never undo a sign off")
+  void failedEchoesAfterSignOff_sendNothing() {
+    SignOnManager manager = signedOnManager();
+    long session = manager.session();
+    manager.signOff();
+
+    for (int i = 0; i < 3; i++) {
+      manager.onEchoResult(session, false);
+      manager.onEchoResult(manager.session(), false);
+    }
+
+    assertThat(sentCount()).isZero();
+  }
+
+  private SignOnManager signedOnManager() {
+    SignOnManager manager = manager(true);
+    manager.onConnected(channel);
+    manager.onReply("00");
+    sentCount();
+    return manager;
+  }
+
   private SignOnManager manager(boolean autoSignOn) {
     IsoMessageProperties properties = new IsoMessageProperties(OutgoingProtocol.REST, null, null,
-        new IsoMessageNetworkConfiguration(60_000, 15_000, false, 30_000, autoSignOn, RETRY_MS));
+        new IsoMessageNetworkConfiguration(60_000, 15_000, false, 30_000, autoSignOn, RETRY_MS, 3));
     return new SignOnManager(healthCheckHelper, messageFactoryHelper,
         mock(IsoMessageLoggerHelper.class), properties);
   }

@@ -1,5 +1,7 @@
 package com.nantaaditya.sotres.service;
 
+import com.nantaaditya.sotres.helper.EchoTracker;
+import static org.mockito.Mockito.doAnswer;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
@@ -39,7 +41,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 @ExtendWith(MockitoExtension.class)
 class NetworkServiceTest {
 
-  private static final long TIME_OUT_MS = 15000;
+  private static final long TIME_OUT_MS = 200;
 
   @Mock
   private EnhancedIsoClient enhancedIsoClient;
@@ -49,6 +51,8 @@ class NetworkServiceTest {
 
   @Mock
   private SignOnManager signOnManager;
+
+  private final EchoTracker echoTracker = new EchoTracker();
 
   private final HealthCheckHelper healthCheckHelper = new HealthCheckHelper();
   private final MessageFactoryHelper messageFactoryHelper = new MessageFactoryHelper(PackagerConstant.DEFAULT);
@@ -62,10 +66,10 @@ class NetworkServiceTest {
 
   private NetworkService buildService(boolean scheduledEchoEnabled, int echoInterval) {
     IsoMessageNetworkConfiguration network =
-        new IsoMessageNetworkConfiguration(60000, (int) TIME_OUT_MS, scheduledEchoEnabled, echoInterval, false, 60_000);
+        new IsoMessageNetworkConfiguration(60000, (int) TIME_OUT_MS, scheduledEchoEnabled, echoInterval, false, 60_000, 3);
     IsoMessageProperties properties = new IsoMessageProperties(OutgoingProtocol.REST, null, null, network);
     return new NetworkService(enhancedIsoClient, messageFactoryHelper, healthCheckHelper, properties,
-        isoMessageLoggerHelper, signOnManager);
+        isoMessageLoggerHelper, signOnManager, echoTracker);
   }
 
   @Nested
@@ -73,18 +77,63 @@ class NetworkServiceTest {
   class SendEcho {
 
     @Test
-    @DisplayName("connected and signed on: sends a 0800/DE70=301 echo and returns true")
-    void connectedAndSignedOn_sendsEchoAndReturnsTrue() throws InterruptedException {
-      when(enhancedIsoClient.isConnected()).thenReturn(true);
-      healthCheckHelper.setIsSignedOn(true);
+    @DisplayName("approved reply: sends a 0800/DE70=301 echo, returns true and reports success")
+    void approvedReply_returnsTrue() throws InterruptedException {
+      signedOn();
+      replyWith("00");
 
-      boolean result = service.sendEcho();
+      assertThat(service.sendEcho()).isTrue();
 
-      assertThat(result).isTrue();
       ArgumentCaptor<IsoMessage> captor = ArgumentCaptor.forClass(IsoMessage.class);
       verify(isoMessageLoggerHelper).logIsoMessage(captor.capture(), anyString());
       assertThat(IsoFieldHelper.getField(captor.getValue(), 70)).isEqualTo("301");
-      verify(enhancedIsoClient).send(any(IsoMessage.class), eq(TIME_OUT_MS), eq(TimeUnit.MILLISECONDS));
+      verify(signOnManager).onEchoResult(0L, true);
+    }
+
+    @Test
+    @DisplayName("declined reply: returns false and reports the failure")
+    void declinedReply_returnsFalse() throws InterruptedException {
+      signedOn();
+      replyWith("96");
+
+      assertThat(service.sendEcho()).isFalse();
+
+      verify(signOnManager).onEchoResult(0L, false);
+    }
+
+    @Test
+    @DisplayName("no reply in time: returns false and reports the failure")
+    void noReply_returnsFalse() {
+      signedOn();
+
+      assertThat(service.sendEcho()).isFalse();
+
+      verify(signOnManager).onEchoResult(0L, false);
+    }
+
+    @Test
+    @DisplayName("the echo cannot be written: returns false and reports the failure")
+    void writeFails_returnsFalse() throws InterruptedException {
+      signedOn();
+      doThrow(new IllegalStateException("boom")).when(enhancedIsoClient)
+          .send(any(IsoMessage.class), anyLong(), any());
+
+      assertThat(service.sendEcho()).isFalse();
+
+      verify(signOnManager).onEchoResult(0L, false);
+    }
+
+    private void signedOn() {
+      when(enhancedIsoClient.isConnected()).thenReturn(true);
+      healthCheckHelper.setIsSignedOn(true);
+    }
+
+    private void replyWith(String responseCode) throws InterruptedException {
+      doAnswer(invocation -> {
+        IsoMessage request = invocation.getArgument(0);
+        echoTracker.onReply(IsoFieldHelper.getField(request, 11), responseCode);
+        return null;
+      }).when(enhancedIsoClient).send(any(IsoMessage.class), anyLong(), any());
     }
 
     @Test

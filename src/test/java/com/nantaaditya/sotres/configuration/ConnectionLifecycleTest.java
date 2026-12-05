@@ -124,7 +124,7 @@ class ConnectionLifecycleTest {
         null,
         new IsoMessageLogConfiguration(false, true, false),
         new IsoMessageConnectionConfiguration("127.0.0.1", host.getPort(), 1, "000000"),
-        new IsoMessageNetworkConfiguration(RECONNECT_INTERVAL_MS, 30, false, 60, autoSignOn, 60_000));
+        new IsoMessageNetworkConfiguration(RECONNECT_INTERVAL_MS, 30, false, 60, autoSignOn, 60_000, 3));
     MessageFactoryHelper messageFactoryHelper = new MessageFactoryHelper(PackagerConstant.DEFAULT);
     IsoMessageLoggerHelper loggerHelper = mock(IsoMessageLoggerHelper.class);
 

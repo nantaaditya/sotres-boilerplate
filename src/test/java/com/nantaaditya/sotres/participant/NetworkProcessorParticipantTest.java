@@ -1,5 +1,7 @@
 package com.nantaaditya.sotres.participant;
 
+import java.util.concurrent.CompletableFuture;
+import com.nantaaditya.sotres.helper.EchoTracker;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
@@ -46,6 +48,7 @@ class NetworkProcessorParticipantTest {
   private ChannelHandlerContext ctx;
 
   private HealthCheckHelper healthCheckHelper;
+  private final EchoTracker echoTracker = new EchoTracker();
   private NetworkProcessorParticipant participant;
 
   @BeforeEach
@@ -53,7 +56,7 @@ class NetworkProcessorParticipantTest {
     healthCheckHelper = new HealthCheckHelper();
     SignOnManager signOnManager = new SignOnManager(healthCheckHelper,
         mock(MessageFactoryHelper.class), isoMessageLoggerHelper, null);
-    participant = new NetworkProcessorParticipant(signOnManager, isoMessageLoggerHelper,
+    participant = new NetworkProcessorParticipant(signOnManager, echoTracker, isoMessageLoggerHelper,
         isoResponseSender);
   }
 
@@ -167,6 +170,20 @@ class NetworkProcessorParticipantTest {
       assertThat(healthCheckHelper.isSignedOn()).isFalse();
       assertThat(healthCheckHelper.isHealthy()).isFalse();
     }
+  }
+
+  @Test
+  @DisplayName("0x810 echo response: hands the response code to whoever sent the echo")
+  void echoResponse_completesTheWaitingEcho() {
+    CompletableFuture<String> reply = echoTracker.expect("123456");
+    when(msg.getType()).thenReturn(0x810);
+    when(msg.getField(70)).thenReturn(isoValue("301"));
+    when(msg.getField(11)).thenReturn(isoValue("123456"));
+    when(msg.getField(39)).thenReturn(isoValue("00"));
+
+    participant.onMessage(ctx, msg);
+
+    assertThat(reply).isCompletedWithValue("00");
   }
 
   @Nested

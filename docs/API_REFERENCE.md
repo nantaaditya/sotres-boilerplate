@@ -269,13 +269,14 @@ only confirms the request was accepted.
 ### 7. Network: Send Echo
 
 **Purpose:** Send an ISO8583 echo to verify connectivity. Unlike sign-on/sign-off, this call is
-synchronous — `sendEcho` is not `@Async`, so the response reflects the actual outcome.
+synchronous: it waits up to `TIME_OUT_SECOND` for the host's reply, and `data` is `true` only when
+the host approves. Failed echoes count towards `ECHO_MAX_FAILURE`.
 
 | HTTP Method | Path                         | Headers                         |
 |-------------|------------------------------|---------------------------------|
 | GET         | `/internal-api/network/echo` | Standard headers (all optional) |
 
-**Response (echo sent)**
+**Response (echo approved)**
 
 ```json
 {
@@ -289,7 +290,7 @@ synchronous — `sendEcho` is not `@Async`, so the response reflects the actual 
 }
 ```
 
-**Response (not connected / not signed on, or interrupted while sending)**
+**Response (not connected / not signed on, declined, unanswered, or not sent)**
 
 ```json
 {

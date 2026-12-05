@@ -147,7 +147,7 @@ class CoreConfigurationTest {
         null,
         new IsoMessageLogConfiguration(false, true, false),
         new IsoMessageConnectionConfiguration(host, port, 1, "000000"),
-        new IsoMessageNetworkConfiguration(RECONNECT_INTERVAL_MS, 30, false, 60, false, 60_000));
+        new IsoMessageNetworkConfiguration(RECONNECT_INTERVAL_MS, 30, false, 60, false, 60_000, 3));
     MessageFactoryHelper messageFactoryHelper = mock(MessageFactoryHelper.class);
     J8583MessageFactory<com.solab.iso8583.IsoMessage> messageFactory = mock(J8583MessageFactory.class);
     when(messageFactoryHelper.getDefaultMessageFactory()).thenReturn(messageFactory);
