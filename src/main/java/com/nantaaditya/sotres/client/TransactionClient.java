@@ -48,6 +48,7 @@ public class TransactionClient extends BaseClient {
   @Value("${spring.application.name}")
   private String applicationName;
 
+  private static final String CLIENT_NAME = "transaction";
   private static final String REQUEST = "request";
   private static final String RESPONSE = "response";
   private static final ParameterizedTypeReference<JsonNode> JSON_NODE =
@@ -66,13 +67,13 @@ public class TransactionClient extends BaseClient {
     this.jsltTransformationHelper = jsltTransformationHelper;
     this.objectMapper = objectMapper;
     this.clientProperties = clientProperties;
-    this.clientConfiguration = this.clientProperties.getConfiguration("transaction");
+    this.clientConfiguration = this.clientProperties.getConfiguration(CLIENT_NAME);
     this.restSender = createRestSender(
-        "transaction",
+        CLIENT_NAME,
         logbook,
         this.clientConfiguration,
-        retryTemplateHelper.getRetryTemplate("transaction"),
-        retryTemplateHelper.getRetryConfiguration("transaction")
+        retryTemplateHelper.getRetryTemplate(CLIENT_NAME),
+        retryTemplateHelper.getRetryConfiguration(CLIENT_NAME)
     );
     this.observationRegistry = observationRegistry;
 
@@ -108,7 +109,7 @@ public class TransactionClient extends BaseClient {
           buildHeaders(requestContext),
           transformedRequestBody,
           JSON_NODE,
-          "transaction"
+          CLIENT_NAME
       )
           .getBody();
       ObservationHelper.publishEvent(observation, RESPONSE, toJson(rawResponse));
@@ -121,15 +122,19 @@ public class TransactionClient extends BaseClient {
       ResponseContext responseContext = objectMapper.treeToValue(normalized, ResponseContext.class);
       ObservationHelper.observeResponse(observation, responseContext.getResponseCode(), null);
       return responseContext;
+    } catch (RuntimeException e) {
+      observeFailure(observation, e);
+      throw e;
     } catch (Exception e) {
-      ObservationHelper.observeResponse(observation, ApiResponseCode.INTERNAL_ERROR.getCode(), e);
-      if (e instanceof RuntimeException runtimeException) {
-        throw runtimeException;
-      }
+      observeFailure(observation, e);
       throw new IllegalStateException(e);
     } finally {
       observation.stop();
     }
+  }
+
+  private void observeFailure(Observation observation, Exception e) {
+    ObservationHelper.observeResponse(observation, ApiResponseCode.INTERNAL_ERROR.getCode(), e);
   }
 
   private HttpHeaders buildHeaders(RequestContext requestContext) {

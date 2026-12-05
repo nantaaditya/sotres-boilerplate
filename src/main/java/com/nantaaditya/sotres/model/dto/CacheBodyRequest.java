@@ -6,7 +6,6 @@ import jakarta.servlet.http.HttpServletRequestWrapper;
 import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import org.springframework.util.StreamUtils;
@@ -21,8 +20,8 @@ public class CacheBodyRequest extends HttpServletRequestWrapper {
 
   public CacheBodyRequest(HttpServletRequest request) throws IOException {
     super(request);
-    InputStream requestInputStream = request.getInputStream();
-    this.cachedBody = StreamUtils.copyToByteArray(requestInputStream);
+    // not closed here: the container owns the request stream
+    this.cachedBody = StreamUtils.copyToByteArray(request.getInputStream());
   }
 
   @Override
