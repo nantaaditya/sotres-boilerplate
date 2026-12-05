@@ -1,12 +1,15 @@
 package com.nantaaditya.sotres.configuration;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.github.kpavlov.jreactive8583.iso.J8583MessageFactory;
 import com.nantaaditya.sotres.helper.CorrelationRegistry;
+import com.nantaaditya.sotres.helper.EnhancedIsoClient;
 import com.nantaaditya.sotres.helper.IsoMessageLoggerHelper;
 import com.nantaaditya.sotres.helper.IsoResponseSender;
 import com.nantaaditya.sotres.helper.MessageFactoryHelper;
@@ -23,9 +26,14 @@ import com.nantaaditya.sotres.properties.embedded.IsoMessageNetworkConfiguration
 import com.nantaaditya.sotres.service.internal.SystemPropertiesService;
 import io.micrometer.observation.ObservationRegistry;
 import java.io.IOException;
-import java.net.ConnectException;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.ServerSocket;
+import java.net.Socket;
+import java.net.SocketTimeoutException;
+import java.time.Duration;
+import java.util.Set;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -35,37 +43,93 @@ class CoreConfigurationTest {
 
   // reserved for documentation (RFC 5737): never answers, so the connect stays pending
   private static final String UNANSWERED_HOST = "192.0.2.1";
+  private static final int RECONNECT_INTERVAL_MS = 200;
+
+  private EnhancedIsoClient client;
 
   @AfterEach
-  void clearInterruptFlag() {
+  void tearDown() {
     Thread.interrupted();
+    if (client != null) {
+      client.disconnectAsync();
+      client.shutdown();
+    }
   }
 
   @Test
-  @DisplayName("connect failure keeps its cause, names the server and does not interrupt the thread")
-  void client_connectionRefused_keepsCause() throws IOException {
-    int closedPort = closedPort();
-    CoreConfiguration configuration = configurationFor("127.0.0.1", closedPort);
+  @DisplayName("host down at startup: the client is still created, disconnected")
+  void client_hostDown_startsDisconnected() throws Exception {
+    client = configurationFor("127.0.0.1", closedPort()).client();
 
-    Throwable thrown = catchThrowable(configuration::client);
-
-    assertThat(thrown)
-        .isInstanceOf(IllegalStateException.class)
-        .hasMessageContaining("127.0.0.1:" + closedPort)
-        .hasRootCauseInstanceOf(ConnectException.class);
+    assertThat(client.isConnected()).isFalse();
     assertThat(Thread.currentThread().isInterrupted()).isFalse();
   }
 
   @Test
-  @DisplayName("interrupted while connecting: stays an InterruptedException and keeps the flag")
-  void client_interrupted_keepsInterruptFlag() {
+  @DisplayName("host comes up after startup: the client connects by itself")
+  void client_hostComesUpLater_connects() throws Exception {
+    int port = closedPort();
+    client = configurationFor("127.0.0.1", port).client();
+
+    try (ServerSocket host = listenOn(port); Socket _ = host.accept()) {
+      await().atMost(Duration.ofSeconds(5)).until(client::isConnected);
+    }
+  }
+
+  @Test
+  @DisplayName("host up at startup, then drops the connection: the client reconnects")
+  void client_connectionDropped_reconnects() throws Exception {
+    try (ServerSocket host = listenOn(0)) {
+      client = configurationFor("127.0.0.1", host.getLocalPort()).client();
+      host.accept().close();
+
+      try (Socket _ = host.accept()) {
+        await().atMost(Duration.ofSeconds(5)).until(client::isConnected);
+      }
+    }
+  }
+
+  @Test
+  @DisplayName("shut down while disconnected: no further connection attempts")
+  void client_shutdownWhileDisconnected_stopsRetrying() throws Exception {
+    int port = closedPort();
+    client = configurationFor("127.0.0.1", port).client();
+
+    client.shutdown();
+
+    try (ServerSocket host = listenOn(port)) {
+      host.setSoTimeout(RECONNECT_INTERVAL_MS * 5);
+      assertThatThrownBy(host::accept).isInstanceOf(SocketTimeoutException.class);
+    }
+  }
+
+  @Test
+  @DisplayName("interrupted while connecting: fails startup and leaves no event loop running")
+  void client_interrupted_failsAndReleasesThreads() {
+    Set<Thread> before = eventLoopThreads();
     CoreConfiguration configuration = configurationFor(UNANSWERED_HOST, 9);
     Thread.currentThread().interrupt();
 
     Throwable thrown = catchThrowable(configuration::client);
 
     assertThat(thrown).isInstanceOf(InterruptedException.class);
-    assertThat(Thread.currentThread().isInterrupted()).isTrue();
+    assertThat(Thread.interrupted()).isTrue();
+    await().atMost(Duration.ofSeconds(20))
+        .untilAsserted(() -> assertThat(before).containsAll(eventLoopThreads()));
+  }
+
+  private static Set<Thread> eventLoopThreads() {
+    return Thread.getAllStackTraces().keySet().stream()
+        .filter(thread -> thread.getName().startsWith("nioEventLoopGroup"))
+        .collect(Collectors.toSet());
+  }
+
+  private static ServerSocket listenOn(int port) throws IOException {
+    ServerSocket socket = new ServerSocket();
+    socket.setReuseAddress(true);
+    socket.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), port));
+    socket.setSoTimeout(5000);
+    return socket;
   }
 
   private static int closedPort() throws IOException {
@@ -80,7 +144,7 @@ class CoreConfigurationTest {
         null,
         new IsoMessageLogConfiguration(false, true, false),
         new IsoMessageConnectionConfiguration(host, port, 1, "000000"),
-        new IsoMessageNetworkConfiguration(1000, 30, false, 60));
+        new IsoMessageNetworkConfiguration(RECONNECT_INTERVAL_MS, 30, false, 60));
     MessageFactoryHelper messageFactoryHelper = mock(MessageFactoryHelper.class);
     J8583MessageFactory<com.solab.iso8583.IsoMessage> messageFactory = mock(J8583MessageFactory.class);
     when(messageFactoryHelper.getDefaultMessageFactory()).thenReturn(messageFactory);

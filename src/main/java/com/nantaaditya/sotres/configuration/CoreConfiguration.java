@@ -19,6 +19,7 @@ import com.nantaaditya.sotres.properties.embedded.IsoMessageConnectionConfigurat
 import com.nantaaditya.sotres.properties.embedded.IsoMessageNetworkConfiguration;
 import com.nantaaditya.sotres.service.internal.SystemPropertiesService;
 import io.micrometer.observation.ObservationRegistry;
+import io.netty.channel.ChannelFuture;
 import java.net.InetSocketAddress;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.log4j.Log4j2;
@@ -63,21 +64,32 @@ public class CoreConfiguration {
     client.addMessageListener(transactionProcessorParticipant); // for transaction request handling
     client.addMessageListener(transactionResponseParticipant); // for transaction response handling when using registry = response
 
+    client.init();
+    awaitFirstConnection(client, host, port, networkConfiguration.reconnectInterval());
+    return client;
+  }
+
+  // The first attempt is awaited, so a reachable server is normally connected when startup ends,
+  // but it does not have to succeed: the library retries every reconnect interval, both after a
+  // failed attempt and after a dropped connection. Failing startup here would not stop it.
+  private void awaitFirstConnection(EnhancedIsoClient client, String host, int port,
+      int reconnectInterval) throws InterruptedException {
+    log.info(AppLogMessage.message("#Channel - connecting to server"));
     try {
-      log.info(AppLogMessage.message("#Channel - connecting to server"));
-      client.init();
-      client.connect();
+      ChannelFuture attempt = client.connectAsync().await();
+      if (attempt.isSuccess()) {
+        log.info(AppLogMessage.message("#Channel - connected to server"));
+      } else {
+        log.warn(AppLogMessage.message("#Channel - can't connect to server {}:{}, retrying every {} ms",
+            host, port, reconnectInterval).error(attempt.cause()));
+      }
     } catch (InterruptedException e) {
-      log.error(AppLogMessage.message("#Channel - interrupted while connecting to server").error(e));
+      // startup is being aborted: stop retrying and release the event loops
+      client.disconnectAsync();
+      client.shutdown();
       Thread.currentThread().interrupt();
       throw e;
-    } catch (Exception e) {
-      log.error(AppLogMessage.message("#Channel - can't connect to server").error(e));
-      throw new IllegalStateException("can't connect to ISO8583 server %s:%d".formatted(host, port), e);
     }
-
-    log.info(AppLogMessage.message("#Channel - connected to server"));
-    return client;
   }
 
   private IsoClientConfigurationRequest createConfiguration(String host,
