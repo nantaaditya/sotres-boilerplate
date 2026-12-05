@@ -116,7 +116,7 @@ class TransactionResponseParticipantTest {
     lenient().when(msg.getField(48)).thenReturn(isoValue("PI02QR"));
     lenient().when(msg.getField(3)).thenReturn(isoValue("000000"));
     lenient().when(msg.getField(4)).thenReturn(isoValue("100000"));
-    lenient().when(msg.getField(28)).thenReturn(isoValue("C000000"));
+    lenient().when(msg.getField(28)).thenReturn(isoValue("C00000000"));
     lenient().when(msg.getField(49)).thenReturn(isoValue("360"));
     lenient().when(msg.getField(7)).thenReturn(isoValue("0615103045"));
     lenient().when(msg.getField(11)).thenReturn(isoValue("123456"));

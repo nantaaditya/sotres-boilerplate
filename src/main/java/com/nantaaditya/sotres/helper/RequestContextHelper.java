@@ -7,18 +7,24 @@ import com.nantaaditya.sotres.model.dto.RequestContext;
 import com.nantaaditya.sotres.model.dto.RequestContext.Merchant;
 import com.nantaaditya.sotres.model.dto.RequestContext.Reversal;
 import com.nantaaditya.sotres.model.dto.RequestContext.Transaction;
+import com.nantaaditya.sotres.model.logger.AppLogMessage;
 import com.nantaaditya.sotres.service.internal.SystemPropertiesService;
 import com.solab.iso8583.IsoMessage;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.Map;
 import java.util.Map.Entry;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import lombok.extern.log4j.Log4j2;
 import org.apache.commons.lang3.StringUtils;
 
+@Log4j2
 public class RequestContextHelper {
 
   private static final int DEFAULT_FRACTION_DIGIT = 2;
+  // credit or debit indicator followed by the fee in minor units
+  private static final Pattern TRANSACTION_FEE = Pattern.compile("[CD]\\d{8}");
 
   private RequestContextHelper() { }
 
@@ -88,7 +94,7 @@ public class RequestContextHelper {
 
     String de4 = IsoFieldHelper.getField(isoMessage, 4);
     String de49 = IsoFieldHelper.getField(isoMessage, 49);
-    String de28 = IsoFieldHelper.getField(isoMessage, 28);
+    String de28 = findFee(isoMessage);
 
     // requests without DE4 are refused at intake; a reply without it carries no amounts
     if (StringUtils.isBlank(de4)) {
@@ -98,10 +104,9 @@ public class RequestContextHelper {
     double originalAmount = IsoFieldHelper.parse(de4);
     int fractionDigit = currencyFractions.getOrDefault(de49, DEFAULT_FRACTION_DIGIT);
 
-    // DE28 (transaction fee) is optional in ISO8583 — absent means no fee
     double transactionFee = 0d;
     String feeType = null;
-    if (StringUtils.isNotBlank(de28)) {
+    if (de28 != null) {
       transactionFee = IsoFieldHelper.parse(IsoFieldHelper.substring(de28, 1));
       feeType = IsoFieldHelper.substring(de28, 0, 1);
     }
@@ -114,6 +119,22 @@ public class RequestContextHelper {
         .transactionAmount(convertAmount(transactionAmount, fractionDigit))
         .originalCurrencyCode(de49)
         .build();
+  }
+
+  /** DE28 is optional; when present it is {@code C} or {@code D} followed by eight digits. */
+  public static boolean hasReadableFee(IsoMessage isoMessage) {
+    String de28 = IsoFieldHelper.getField(isoMessage, 28);
+    return de28 == null || TRANSACTION_FEE.matcher(de28).matches();
+  }
+
+  // requests with an unreadable DE28 are refused at intake; a reply is processed without the fee
+  private static String findFee(IsoMessage isoMessage) {
+    if (hasReadableFee(isoMessage)) {
+      return IsoFieldHelper.getField(isoMessage, 28);
+    }
+    log.warn(AppLogMessage.message("#IsoField - DE28 is not C or D followed by 8 digits, no fee applied for RRN {}",
+        IsoFieldHelper.getField(isoMessage, 37)));
+    return null;
   }
 
   private static double getCalculateTransactionAmount(String feeType, double originalAmount, double transactionFee) {

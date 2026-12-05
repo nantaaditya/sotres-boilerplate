@@ -182,9 +182,10 @@ public class TransactionProcessorParticipant
     if (!healthCheckHelper.isSignedOn()) {
       return Optional.of(IsoResponseCode.LINK_DOWN);
     }
-    boolean complete = StringUtils.isNumeric(IsoFieldHelper.getField(isoMessage, 4))
-        && IsoFieldHelper.hasProductIndicator(isoMessage);
-    return complete ? Optional.empty() : Optional.of(IsoResponseCode.FORMAT_ERROR);
+    boolean wellFormed = StringUtils.isNumeric(IsoFieldHelper.getField(isoMessage, 4))
+        && IsoFieldHelper.hasProductIndicator(isoMessage)
+        && RequestContextHelper.hasReadableFee(isoMessage);
+    return wellFormed ? Optional.empty() : Optional.of(IsoResponseCode.FORMAT_ERROR);
   }
 
   private void refuse(ChannelHandlerContext ctx, IsoMessage isoMessage,
