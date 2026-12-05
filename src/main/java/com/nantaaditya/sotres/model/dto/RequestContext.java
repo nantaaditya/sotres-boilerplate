@@ -17,6 +17,7 @@ import lombok.Data;
 import lombok.EqualsAndHashCode;
 import lombok.NoArgsConstructor;
 import lombok.experimental.SuperBuilder;
+import org.apache.commons.lang3.StringUtils;
 
 /**
  * internal DTO to map ISO8583 message
@@ -54,6 +55,9 @@ import lombok.experimental.SuperBuilder;
 @EqualsAndHashCode(onlyExplicitlyIncluded = true)
 @SuppressWarnings("squid:S1068")
 public class RequestContext {
+
+  private static final int INVOICE_PART_LENGTH = 10;
+
   private String mti;
   private String cardNo;
   private String processingCode;
@@ -180,9 +184,12 @@ public class RequestContext {
   public Invoice getInvoice() {
     if (invoiceNo == null || invoiceNo.isEmpty()) return null;
 
+    // DE123 is variable length: what lies beyond its end is absent
     return new Invoice(
-        IsoFieldHelper.substring(invoiceNo, 0, 10),
-        IsoFieldHelper.substring(invoiceNo,10, 20)
+        StringUtils.left(invoiceNo, INVOICE_PART_LENGTH),
+        invoiceNo.length() > INVOICE_PART_LENGTH
+            ? StringUtils.substring(invoiceNo, INVOICE_PART_LENGTH, 2 * INVOICE_PART_LENGTH)
+            : null
     );
   }
 
