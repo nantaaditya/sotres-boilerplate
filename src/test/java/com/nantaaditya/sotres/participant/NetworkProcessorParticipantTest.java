@@ -11,20 +11,13 @@ import static org.mockito.Mockito.when;
 import com.nantaaditya.sotres.helper.HealthCheckHelper;
 import com.nantaaditya.sotres.helper.IsoMessageLoggerHelper;
 import com.nantaaditya.sotres.helper.IsoResponseSender;
+import com.nantaaditya.sotres.support.LogCapture;
 import com.solab.iso8583.IsoMessage;
 import com.solab.iso8583.IsoType;
 import com.solab.iso8583.IsoValue;
 import io.netty.channel.ChannelHandlerContext;
 import java.time.Duration;
-import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
-import org.apache.logging.log4j.Level;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.core.LogEvent;
-import org.apache.logging.log4j.core.LoggerContext;
-import org.apache.logging.log4j.core.appender.AbstractAppender;
-import org.apache.logging.log4j.core.config.Property;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -305,24 +298,16 @@ class NetworkProcessorParticipantTest {
   @DisplayName("unexpected MTI")
   class UnexpectedMti {
 
-    private LoggerContext loggerContext;
-    private CapturingAppender appender;
+    private LogCapture logs;
 
-    // attached to the root LoggerConfig on purpose, see InboundApiLoggingE2eTest
     @BeforeEach
-    void attachAppender() {
-      loggerContext = (LoggerContext) LogManager.getContext(false);
-      appender = new CapturingAppender();
-      appender.start();
-      loggerContext.getConfiguration().getRootLogger().addAppender(appender, null, null);
-      loggerContext.updateLoggers();
+    void captureLogs() {
+      logs = LogCapture.start();
     }
 
     @AfterEach
-    void detachAppender() {
-      loggerContext.getConfiguration().getRootLogger().removeAppender(appender.getName());
-      loggerContext.updateLoggers();
-      appender.stop();
+    void releaseLogs() {
+      logs.close();
     }
 
     @ParameterizedTest
@@ -336,25 +321,9 @@ class NetworkProcessorParticipantTest {
 
       // loggers are asynchronous, so the event can arrive after onMessage returns
       await().atMost(Duration.ofSeconds(2)).untilAsserted(() ->
-          assertThat(appender.warnings).anyMatch(warning -> warning.contains("unexpected MTI")));
+          assertThat(logs.warnings()).anyMatch(warning -> warning.contains("unexpected MTI")));
       verify(isoResponseSender, never()).sendResponse(any(ChannelHandlerContext.class),
           any(IsoMessage.class), any(String.class));
-    }
-  }
-
-  private static final class CapturingAppender extends AbstractAppender {
-
-    private final List<String> warnings = new CopyOnWriteArrayList<>();
-
-    CapturingAppender() {
-      super("network-log-capture", null, null, true, Property.EMPTY_ARRAY);
-    }
-
-    @Override
-    public void append(LogEvent event) {
-      if (Level.WARN.equals(event.getLevel())) {
-        warnings.add(event.getMessage().getFormattedMessage());
-      }
     }
   }
 }

@@ -52,6 +52,7 @@ iso8583.configuration:
     time-out: ${TIME_OUT_SECOND:15000}
     scheduled-echo-enabled: ${SCHEDULED_ECHO_ENABLED:true}
     echo-interval: ${ECHO_INTERVAL:30000}
+    auto-sign-on-enabled: ${AUTO_SIGN_ON_ENABLED:true}
 
 # Participant Pool Configurations
 participant.configuration.pool:

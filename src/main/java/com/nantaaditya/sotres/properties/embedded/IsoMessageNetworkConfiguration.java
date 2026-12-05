@@ -4,6 +4,7 @@ public record IsoMessageNetworkConfiguration(
     int reconnectInterval,
     int timeOut,
     boolean scheduledEchoEnabled,
-    int echoInterval
+    int echoInterval,
+    boolean autoSignOnEnabled
 ) {
 }

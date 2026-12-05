@@ -34,6 +34,7 @@ import io.micrometer.observation.tck.TestObservationRegistry;
 import io.micrometer.observation.tck.TestObservationRegistryAssert;
 import io.micrometer.tracing.Span;
 import io.micrometer.tracing.Tracer;
+import io.netty.channel.ChannelDuplexHandler;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelFuture;
 import io.netty.channel.ChannelHandlerContext;
@@ -107,6 +108,12 @@ class EnhancedIsoClientTest {
     }
   }
 
+  private static ConnectionMonitor connectionMonitor() {
+    ConnectionMonitor monitor = mock(ConnectionMonitor.class);
+    lenient().when(monitor.createHandler()).thenReturn(new ChannelDuplexHandler());
+    return monitor;
+  }
+
   /** builds a client that reads {@code clientProperties.getRegistryType()} at construction. */
   private TestClient buildClient() {
     return new TestClient(new IsoClientConfigurationRequest(
@@ -120,7 +127,8 @@ class EnhancedIsoClientTest {
         tracerHelper,
         participantConfigurationProperties,
         clientProperties,
-        observationRegistry
+        observationRegistry,
+        connectionMonitor()
     ));
   }
 
@@ -290,7 +298,7 @@ class EnhancedIsoClientTest {
           ClientConfiguration.newBuilder().build(),
           messageFactory, registry, isoResponseSender, isoMessageLoggerHelper,
           systemPropertiesService, tracerHelper, participantConfigurationProperties, clientProperties,
-          observationRegistry));
+          observationRegistry, mock(ConnectionMonitor.class)));
       when(channel.isWritable()).thenReturn(true);
       lenient().when(channel.writeAndFlush(any())).thenReturn(channelFuture);
       c.useChannel(channel);
@@ -371,7 +379,7 @@ class EnhancedIsoClientTest {
           ClientConfiguration.newBuilder().build(),
           messageFactory, registry, isoResponseSender, isoMessageLoggerHelper,
           systemPropertiesService, tracerHelper, participantConfigurationProperties, clientProperties,
-          observationRegistry));
+          observationRegistry, mock(ConnectionMonitor.class)));
       when(channel.isWritable()).thenReturn(true);
       when(channel.writeAndFlush(any())).thenReturn(channelFuture);
       lenient().when(channelFuture.sync()).thenReturn(channelFuture);
@@ -402,7 +410,7 @@ class EnhancedIsoClientTest {
           ClientConfiguration.newBuilder().build(),
           messageFactory, registry, isoResponseSender, isoMessageLoggerHelper,
           systemPropertiesService, tracerHelper, participantConfigurationProperties, clientProperties,
-          testObservationRegistry));
+          testObservationRegistry, mock(ConnectionMonitor.class)));
       when(channel.isWritable()).thenReturn(true);
       lenient().when(channel.writeAndFlush(any())).thenReturn(channelFuture);
       c.useChannel(channel);
@@ -497,7 +505,7 @@ class EnhancedIsoClientTest {
           ClientConfiguration.newBuilder().build(),
           messageFactory, correlation, isoResponseSender, isoMessageLoggerHelper,
           systemPropertiesService, tracerHelper, participantConfigurationProperties, clientProperties,
-          sharedRegistry));
+          sharedRegistry, mock(ConnectionMonitor.class)));
       when(channel.isWritable()).thenReturn(true);
       when(channel.writeAndFlush(any())).thenReturn(channelFuture);
       when(channelFuture.sync()).thenReturn(channelFuture);

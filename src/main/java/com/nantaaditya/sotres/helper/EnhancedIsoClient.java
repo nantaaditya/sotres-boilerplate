@@ -60,6 +60,9 @@ public class EnhancedIsoClient
         // real classification. Insert right after the decoder instead, so classification always
         // happens before any participant sees the message. "iso8583Decoder" is the fixed name
         // Iso8583ChannelInitializer registers the decoder under.
+        // a pipeline is built for every connection attempt, so this sees retries too
+        pipeline.addLast("connectionMonitor", clientConfiguration.connectionMonitor().createHandler());
+
         pipeline.addAfter("iso8583Decoder", CALLBACK_NAME,
             // classify the inbound response (success / late / orphan / external) and deliver
             // it to any waiting CorrelationRegistry future
