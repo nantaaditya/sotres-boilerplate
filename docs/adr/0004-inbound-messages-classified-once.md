@@ -7,21 +7,21 @@
 | **Technical story** | No ticket (tracker link to be filled in at review) |
 | **Service** | `sotres` (So-T-Res, ISO 8583 to REST API) |
 | **Branch** | `refactor/inbound-classification` against `master` |
-| **Diff scope** | 6 commits from `2f8c58c` to `22f8ef4` plus the review follow-ups, no database migration |
+| **Diff scope** | all commits of the branch, no database migration |
 
 ---
 
 ## Context
 
-Whether a message was a new request, a callback reply or a response registry reply was decided in several places: a pipeline handler, which left its result in a channel attribute, and two participants that each checked the response registry again. Reading the code and testing it showed defects in how those places worked together.
+Whether a message was a new request, a callback reply or a response registry reply was decided in several places: a pipeline handler, which passed its result on through the channel, and two participants that each checked the response registry again. The routing rules had no single owner and could not be tested on their own.
 
-| Ticket | Problem before this change | Consequence |
-|--------|----------------------------|-------------|
-| - | The result travelled between two threads through a shared channel attribute | Messages could read each other's classification |
-| - | Both the pipeline handler and the response participant could complete one correlation | Successful replies were reported as orphans |
-| - | A request could be taken for a reply, and a reply that nothing claimed was handled as a new transaction | Requests without an answer, and messages written towards the host that it did not ask for |
-| - | The request context was built before the hand off to a worker | A failure there ended without handling or a closed observation |
-| - | A lapsed wait in response mode threw while being recorded | The caller got an exception instead of response `68` |
+| Ticket | Need | Why |
+|--------|------|-----|
+| - | The classification has to belong to one message | Handling must not depend on what else is on the connection |
+| - | A correlation has to be completed once, by one owner | Its outcome is reported and used downstream |
+| - | What may count as a reply has to be defined, and what happens to one nothing claims | Requests and replies are handled differently |
+| - | Building the request context has to happen where failures are handled | It reads configuration |
+| - | Recording an error must not change the outcome of a call | Callers rely on the documented response codes |
 
 **Environment:** Java 25, Spring Boot 4.1.1, servlet MVC with virtual threads, jReactive-8583 on Netty with j8583. This record changes how ADR-0002 D1 and ADR-0003 D5 are carried out.
 
@@ -42,9 +42,10 @@ Whether a message was a new request, a callback reply or a response registry rep
 | **D1** | - | One listener classifies and routes | `InboundDispatcher` asks `InboundClassifier` once and passes the message and the result, as a value, to one participant on the same thread. **Breaking change**, see below |
 | **D2** | - | Only a response MTI can be a reply | A request is processed as a request even when its selector is listed |
 | **D3** | - | Each registry type reads only its own selector list | `callback_selector` in `CALLBACK` mode, `response_selector` in `RESPONSE` mode |
-| **D4** | - | A reply that the active list does not hold is only recorded | Logged at `ERROR` and observed with `92`; no handler, no downstream call, nothing written to the host |
+| **D4** | - | A reply that the active list does not hold is only recorded | Logged at `ERROR` and observed with `92`; no handler, no downstream call. A message with a response MTI is never written back, whatever decides to answer it |
 | **D5** | - | The request context is built on the worker | A failure reaches `handleError` and the observation is stopped. Intake refusals need only the message fields |
 | **D6** | - | An error without a message is recorded under its class name | So that recording it cannot replace the result with another exception |
+| **D7** | - | Configuration is loaded while the application context is built | The ISO client cannot connect before the routing lists are there. A failed load stays a log entry (ADR-0002 D5) |
 
 ### Breaking changes
 
@@ -66,12 +67,14 @@ Whether a message was a new request, a callback reply or a response registry rep
 | | Alternative not documented, to be filled in at review | - | - |
 | **D3** | Only the active list | **Chosen** | The other mode has no business with the message |
 | | Require the two lists to be disjoint | Rejected | The shipped seed fills both alike |
-| **D4** | Record only | **Chosen** | An answer to a response is a new request towards the host |
+| **D4** | Record only | **Chosen** | A response is not something to answer |
 | | Answer it with a response code | Rejected | For the same reason |
 | | Forward it downstream without answering | Rejected | Decided that it must not reach downstream |
 | **D5** | Build on the worker | **Chosen** | Failures there are already handled |
 | | Leave it before the hand off | Rejected | A failure there is handled by nobody |
 | **D6** | Use the class name | **Chosen** | It is the only information such an error carries |
+| **D7** | Load while the context is built | **Chosen** | Orders loading before connecting without new coordination |
+| | Hold or forward replies until loaded | Rejected | Adds state for a gap that ordering removes |
 
 ---
 
@@ -85,6 +88,7 @@ Whether a message was a new request, a callback reply or a response registry rep
 | P2 | One place holds the routing rules and can be tested without Netty | D1, D2, D3 |
 | P3 | Nothing is written to the host for a message that did not ask for an answer | D2, D4 |
 | P4 | A caller in response mode gets `68` on a timeout | D6 |
+| P5 | No reply is judged against an empty configuration during startup | D7 |
 
 ### Negative
 
@@ -93,6 +97,8 @@ Whether a message was a new request, a callback reply or a response registry rep
 | N1 | A reply missing from the active selector list no longer reaches a handler | D3, D4 |
 | N2 | Code built on this project that uses the removed types no longer compiles | D1 |
 | N3 | Trace structure differs: classification and handling of a message now share a trace, network messages included | D1 |
+| N5 | Startup waits for the configuration query | D7 |
+| N6 | `handleError` can be called with no request context when building it failed; custom strategies must allow for that | D5 |
 | N4 | The message thread hands work over faster, so under a burst the transaction executor can reach its limit sooner and shed | D5 |
 
 ### Known limitations
@@ -101,6 +107,7 @@ Whether a message was a new request, a callback reply or a response registry rep
 |------------|------|
 | A callback reply that is shed because the executor is full is not retried | Size `apps.async.configurations.isoTransaction` for the expected bursts |
 | A failure to build the request context is not answered to the host | The acquirer's own timeout applies |
+| If the initial load fails, every reply counts as unlisted until a reload succeeds | Follows from ADR-0002 D5 and D4 |
 
 ### Configuration and schema changes
 
@@ -137,4 +144,4 @@ Whether a message was a new request, a callback reply or a response registry rep
 | Field reading | `docs/adr/0003-iso-field-module-and-field-validity-rules.md` |
 | Developer guide | `docs/DEVELOPER_GUIDE.md` |
 
-Verification: `mvn clean verify` on 2026-12-06 ran 761 tests without failures, with the coverage and PMD gates met.
+Verification: `mvn clean verify` on 2026-12-06, including the review follow-ups, ran 763 tests without failures, with the coverage and PMD gates met.

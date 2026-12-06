@@ -599,7 +599,7 @@ Rules the classification follows:
 - Only a **response MTI** can be a reply. A request is processed as a request even when its selector is in a list.
 - Only the list of the **active** registry type is read; the other one is ignored. The shipped `dml.sql` seeds both rows alike, which is harmless.
 - A reply whose selector is **not in the active list** is logged at `ERROR` and observed with `92`. It reaches no handler, and **nothing is written
-  back**: a response to a response would carry a request MTI. Check the lists before deploying — a reply you forget to list stops there.
+  back**: a response is never answered. Check the lists before deploying — a reply you forget to list stops there.
 - Network messages (`0800`/`0810`) never take part.
 
 The selector lists are read per inbound message, so `PUT /configurations/_reload?group=REGISTRY_CALLBACK_SELECTOR` (or `…RESPONSE_SELECTOR`) takes effect immediately. `client.registry-type` itself is still read once at startup.
@@ -811,7 +811,7 @@ public class SoapProtocolStrategy implements SenderProtocolStrategy {
       isoResponseSender.sendResponseWithObservation(ctx, IsoResponseCode.SYSTEM_MALFUNCTION.getCode(), e);
       return;
     }
-    log.error(AppLogMessage.message("#Transaction - no ISO reply for RRN {}", ctx.getRequestContext().getRrn()).error(t));
+    log.error(AppLogMessage.message("#Transaction - no ISO reply for RRN {}", IsoFields.of(ctx.getIsoMessage()).rrn()).error(t));
   }
 }
 ```
@@ -1028,8 +1028,8 @@ finally { obs.stop(); }
 
 Ordered roughly by how likely they are to cost you a day.
 
-1. **Never snapshot `ConfigGroup` values in a constructor.** `SystemPropertiesServiceImpl.onStart()` fills the cache on `ApplicationReadyEvent`, but `client()` connects
-   and the participants are constructed *during* context refresh — earlier. Call `ConfigGroup.getList/getMap` at use time.
+1. **Never snapshot `ConfigGroup` values in a constructor.** Values change on reload, so call `ConfigGroup.getList/getMap` at use time. The cache is filled while
+   the context is built (`SystemPropertiesServiceImpl.onStart`), before the ISO client connects.
 2. **No handler → DE39 `92` for everything.** And no processor → `_retry` logs "no retry processor handler found" and does nothing.
 3. **Silence is a valid response.** Timeouts and unexpected exceptions send *no* ISO reply by design ([§10](#10-extending-senderprotocolstrategy)). Make sure your acquirer's reversal flow exists before relying on it.
 4. **`max-attempt: 1` is deliberate.** Raising it turns on retries of timeouts too (`ResourceAccessException`), and creates dead letters. Don't, unless the backend is idempotent on `x-request-id`.
