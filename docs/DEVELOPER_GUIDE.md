@@ -56,7 +56,7 @@ transformed by JSLT, POSTed to a REST backend, and the REST reply is converted b
                                                                             JSLT request tpl ─────►  POST {path}
                                                                             JSLT response tpl ◄─────  JSON reply
                                          • strategy.handleResponse
-                                           (handler.populateResponse → map DE39 → write 0x0210)
+                                           (handler.populateResponse → map DE39 → handler.responseFields → write 0x0210)
    0x0210 response ◄──────────────  IsoResponseSender.sendResponseWithObservation
 ```
 
@@ -341,7 +341,7 @@ parsers: `getList` (comma-separated) and `getMap` (`key:value,key:value`).
 
 | `ConfigGroup` | `group_id` / `property_id` | Format | Read by | Read when |
 |---|---|---|---|---|
-| `ISO8583_MASK_FIELDS` | `mask_fields` / `iso8583` | `2,35` (DE numbers) | `IsoMessageLoggerHelper` | every log call — **hot-reloadable** |
+| `ISO8583_MASK_FIELDS` | `mask_fields` / `iso8583` | `2` (DE numbers); DE35, 45, 52 and 55 are always fully masked | `IsoMessageLoggerHelper` | every log call — **hot-reloadable** |
 | `CURRENCY_FRACTIONS` | `currency` / `fractions` | `360:2,840:2` (ISO 4217 numeric : decimals) | `RequestContextHelper.createTransaction` | every request — hot-reloadable |
 | `PATH_MAPPING` | `endpoint_path` / `mapping` | `<selector>:<path>,…` | `TransactionClient.getPath` | every request — hot-reloadable |
 | `RESPONSE_MAPPING` | `response` / `incoming_outgoing_mapping` | `<downstreamCode>:<isoDE39>,…` | `RestProtocolStrategy.mappingResponseCode` | every response — hot-reloadable |
@@ -398,8 +398,9 @@ List<String> blocked = ConfigGroup.getList(systemPropertiesService, ConfigGroup.
   query fails, the previously loaded values stay and the failure is only logged.
 - **The parser is `StringTokenizer` + `split(":")`.** Values cannot contain `,` and map values cannot contain `:`. A path such as
   `http://host:8443/x` or `/api/v1/x:y` will be silently truncated.
-- **Unmapped downstream codes become DE39 `96`.** `RESPONSE_MAPPING` seeds only `00:00`. Any other downstream code — and an empty map —
-  is answered `96` (`RestProtocolStrategy.mappingResponseCode`). Add every code you expect.
+- **Unmapped downstream codes are passed through as DE39.** `RESPONSE_MAPPING` seeds only `00:00`; a code that is not in the map
+  (or an empty map) is sent as it came (`RestProtocolStrategy.mappingResponseCode`), so it must fit DE39's two characters. Map every
+  code that needs translating. A missing or blank downstream code is answered `96`. An entry without `:` is skipped with a warning.
 - **An empty `PATH_MAPPING` entry gives a `null` path** → the REST call fails. Add the row before routing traffic.
 - `onStart()` runs on `ApplicationReadyEvent` and swallows DB errors (logs `#CONFIGURATION - error while loading properties`). A DB outage at boot means an *empty* config cache, not a failed start.
 
@@ -651,6 +652,7 @@ public abstract class AbstractTransactionHandler {
   protected abstract ParticipantContext validate(ParticipantContext ctx);         // step 1
   protected abstract ParticipantContext process(ParticipantContext ctx);          // step 2
   public void populateResponse(ParticipantContext ctx) { }                         // optional hook, after the backend replied
+  public Map<Integer, String> responseFields(ParticipantContext ctx) { return Map.of(); }  // optional: fields to add to the ISO reply
   public ParticipantContext execute(ParticipantContext ctx) { return process(validate(ctx)); }
 }
 ```
@@ -662,7 +664,7 @@ handlers claiming the same selector fail the startup with an `IllegalStateExcept
 **Lifecycle** (all on a virtual thread, inside the span/observation scope and holding a bulkhead permit):
 
 ```
-validate(ctx)  →  process(ctx)  →  senderProtocolStrategy.send(...)  →  [handler.populateResponse(ctx)]  →  map DE39  →  write ISO reply
+validate(ctx)  →  process(ctx)  →  senderProtocolStrategy.send(...)  →  [handler.populateResponse(ctx)]  →  map DE39  →  [handler.responseFields(ctx)]  →  write ISO reply
 ```
 
 `ParticipantContext` gives you: `getIsoMessage()` (raw), `getRequestContext()` (parsed + `getSelector()`, `getTransaction()`, `getRrn()` …),
@@ -726,6 +728,30 @@ public class PaymentAuthorizationHandler extends AbstractTransactionHandler {
 
 If you only `throw new IllegalArgumentException(...)` from `validate`, the switch receives nothing. Decide per failure whether silence (let the acquirer
 reverse) or an explicit decline is the right contract, and keep it consistent with the strategy's `handleError`.
+
+### 9.1.1 Adding fields to the ISO reply
+
+Some transaction types have to return more than a response code, for example a balance. Override `responseFields` on the handler of that type and read the values from the
+`ResponseContext` the downstream answered with:
+
+```java
+@Override
+public Map<Integer, String> responseFields(ParticipantContext ctx) {
+  var transaction = ctx.getResponseContext().getData().getTransaction();
+  return Map.of(102, transaction.getReferenceId());          // data element number → value
+}
+```
+
+`IsoFieldWriter` writes them into the reply, using the type and length the packager defines for the reply's message type, so you only supply strings.
+
+- **The packager decides.** A data element has to be defined for the reply's message type (`0210` extends `0110`) in your packager XML. Add it there first if it is not.
+- **DE38 and DE39 are not allowed.** They follow from the approval code and the response code mapping.
+- **A field that cannot be written makes the reply DE39 `96`, with none of your fields.** Reasons: not defined for the reply, longer than allowed, letters in a numeric field, a
+  type other than alpha, numeric, LLVAR or LLLVAR. The packager's declared length is only enforced for fixed length fields; for LLVAR and LLLVAR the limit is what the prefix can
+  hold (99 and 999), so check any tighter limit yourself.
+- **Mask what is sensitive.** Fields are logged like any other: a balance or a name appears in clear text unless its number is in `system_properties`
+  `iso8583` / `mask_fields`. Masking applies to outgoing replies as well.
+- **Only for an answered transaction.** The hook is not called when the reply is suppressed (`SILENT_RESPONSE_CODE`) or when the transaction fails.
 
 ### 9.2 Rules
 
@@ -1093,7 +1119,7 @@ Full request/response bodies: [`API_REFERENCE.md`](API_REFERENCE.md).
 |---|---|---|
 | `30` | `FORMAT_ERROR` | inbound request without a numeric DE4 or a DE48 `PI`, or with an unreadable DE28 |
 | `92` | `UNABLE_TO_ROUTE_TRANSACTION` | no handler for the selector |
-| `96` | `SYSTEM_MALFUNCTION` | executor/bulkhead shed; unmapped or missing downstream code; `TransactionException` (non-timeout); response-write failure |
+| `96` | `SYSTEM_MALFUNCTION` | executor/bulkhead shed; missing downstream code; `TransactionException` (non-timeout); response-write failure |
 | `68` | `SUSPEND_TRANSACTION` | `EnhancedIsoClient.send` (RESPONSE mode) timed out waiting for a reply |
 
 ### 14.3 Table cheat-sheet (`ddl.sql`)

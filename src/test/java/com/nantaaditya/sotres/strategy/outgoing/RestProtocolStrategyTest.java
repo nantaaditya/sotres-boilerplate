@@ -1,5 +1,7 @@
 package com.nantaaditya.sotres.strategy.outgoing;
 
+import java.util.Map;
+import com.nantaaditya.sotres.helper.IsoFieldWriter;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -52,6 +54,8 @@ class RestProtocolStrategyTest {
   @Mock
   private TracerHelper tracerHelper;
   @Mock
+  private IsoFieldWriter isoFieldWriter;
+  @Mock
   private ParticipantContext participantCtx;
   @Mock
   private AbstractTransactionHandler transactionHandler;
@@ -70,7 +74,7 @@ class RestProtocolStrategyTest {
   @BeforeEach
   void setUp() {
     strategy = new RestProtocolStrategy(
-        systemPropertiesService, transactionClient, isoResponseSender, tracerHelper);
+        systemPropertiesService, transactionClient, isoResponseSender, tracerHelper, isoFieldWriter);
 
     requestContext = new RequestContext();
     requestContext.setRrn("rrn-001");
@@ -127,7 +131,7 @@ class RestProtocolStrategyTest {
 
     strategy.handleResponse(participantCtx);
 
-    verify(isoResponseSender).sendResponseWithObservation(eq(participantCtx), eq("96"), isNull(),
+    verify(isoResponseSender).sendResponseWithObservation(eq(participantCtx), eq("00"), isNull(),
         any(Consumer.class));
     verify(observation, never()).stop();
   }
@@ -154,6 +158,52 @@ class RestProtocolStrategyTest {
         .thenReturn("68");
     when(participantCtx.getResponseContext()).thenReturn(responseContext);
     when(responseContext.getResponseCode()).thenReturn("00");
+
+    strategy.handleResponse(participantCtx);
+
+    verify(isoResponseSender).sendResponseWithObservation(eq(participantCtx), eq("00"), isNull(),
+        any(Consumer.class));
+  }
+
+  @Test
+  @DisplayName("handleResponse translates an issuer code that is in the mapping")
+  void handleResponse_withMappedIssuerCode_sendsMappedCode() {
+    when(systemPropertiesService.getProperty(ConfigGroup.SILENT_RESPONSE_CODE, "silent_codes"))
+        .thenReturn(null);
+    when(systemPropertiesService.getProperty(ConfigGroup.RESPONSE_MAPPING, "incoming_outgoing_mapping"))
+        .thenReturn("55:51");
+    when(participantCtx.getResponseContext()).thenReturn(responseContext);
+    when(responseContext.getResponseCode()).thenReturn("55");
+
+    strategy.handleResponse(participantCtx);
+
+    verify(isoResponseSender).sendResponseWithObservation(eq(participantCtx), eq("51"), isNull(),
+        any(Consumer.class));
+  }
+
+  @Test
+  @DisplayName("handleResponse passes an issuer code that is not in the mapping through")
+  void handleResponse_withUnmappedIssuerCode_passesItThrough() {
+    when(systemPropertiesService.getProperty(ConfigGroup.SILENT_RESPONSE_CODE, "silent_codes"))
+        .thenReturn(null);
+    when(systemPropertiesService.getProperty(ConfigGroup.RESPONSE_MAPPING, "incoming_outgoing_mapping"))
+        .thenReturn("55:51");
+    when(participantCtx.getResponseContext()).thenReturn(responseContext);
+    when(responseContext.getResponseCode()).thenReturn("05");
+
+    strategy.handleResponse(participantCtx);
+
+    verify(isoResponseSender).sendResponseWithObservation(eq(participantCtx), eq("05"), isNull(),
+        any(Consumer.class));
+  }
+
+  @Test
+  @DisplayName("handleResponse answers 96 when the issuer sent no code")
+  void handleResponse_withoutIssuerCode_answersMalfunction() {
+    when(systemPropertiesService.getProperty(ConfigGroup.SILENT_RESPONSE_CODE, "silent_codes"))
+        .thenReturn(null);
+    when(participantCtx.getResponseContext()).thenReturn(responseContext);
+    when(responseContext.getResponseCode()).thenReturn(null);
 
     strategy.handleResponse(participantCtx);
 
@@ -184,6 +234,54 @@ class RestProtocolStrategyTest {
     verify(isoResponseSender, never()).sendResponseWithObservation(eq(participantCtx), eq("96"), any());
     assertThat(IsoFields.of(reply).approvalCode()).isEqualTo("000123");
     assertThat(IsoFields.of(reply).responseCode()).isEqualTo("00");
+  }
+
+  @Test
+  @DisplayName("handleResponse writes the fields the handler asks for into the reply")
+  void handleResponse_writesHandlerFields() {
+    when(systemPropertiesService.getProperty(ConfigGroup.SILENT_RESPONSE_CODE, "silent_codes"))
+        .thenReturn(null);
+    when(systemPropertiesService.getProperty(ConfigGroup.RESPONSE_MAPPING, "incoming_outgoing_mapping"))
+        .thenReturn("00:00");
+    when(participantCtx.getResponseContext()).thenReturn(responseContext);
+    when(responseContext.getResponseCode()).thenReturn("00");
+    Map<Integer, String> fields = Map.of(102, "REF123456");
+    when(transactionHandler.responseFields(participantCtx)).thenReturn(fields);
+    IsoMessage reply = new IsoMessage();
+    doAnswer(invocation -> {
+      Consumer<IsoMessage> populate = invocation.getArgument(3);
+      populate.accept(reply);
+      return null;
+    }).when(isoResponseSender)
+        .sendResponseWithObservation(eq(participantCtx), eq("00"), isNull(), any());
+
+    strategy.handleResponse(participantCtx);
+
+    verify(isoFieldWriter).write(reply, fields);
+    verify(isoResponseSender, never()).sendResponseWithObservation(eq(participantCtx), eq("96"), any());
+  }
+
+  @Test
+  @DisplayName("handleResponse answers 96 when a field the handler asked for cannot be written")
+  void handleResponse_whenFieldCannotBeWritten_answersMalfunction() {
+    when(systemPropertiesService.getProperty(ConfigGroup.SILENT_RESPONSE_CODE, "silent_codes"))
+        .thenReturn(null);
+    when(systemPropertiesService.getProperty(ConfigGroup.RESPONSE_MAPPING, "incoming_outgoing_mapping"))
+        .thenReturn("00:00");
+    when(participantCtx.getResponseContext()).thenReturn(responseContext);
+    when(responseContext.getResponseCode()).thenReturn("00");
+    when(transactionHandler.responseFields(participantCtx)).thenReturn(Map.of(54, "1"));
+    doThrow(new IllegalArgumentException("DE54 is not defined")).when(isoFieldWriter).write(any(), any());
+    doAnswer(invocation -> {
+      Consumer<IsoMessage> populate = invocation.getArgument(3);
+      populate.accept(new IsoMessage());
+      return null;
+    }).when(isoResponseSender)
+        .sendResponseWithObservation(eq(participantCtx), eq("00"), isNull(), any());
+
+    strategy.handleResponse(participantCtx);
+
+    verify(isoResponseSender).sendResponseWithObservation(eq(participantCtx), eq("96"), any());
   }
 
   @Test

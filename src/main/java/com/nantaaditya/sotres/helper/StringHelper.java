@@ -16,6 +16,7 @@ import lombok.extern.log4j.Log4j2;
 public class StringHelper {
 
   private static final Random RANDOM = new SecureRandom();
+  private static final int MAP_ENTRY_PARTS = 2;
 
   private StringHelper() {}
 
@@ -55,7 +56,12 @@ public class StringHelper {
           new StringTokenizer(fields) : new StringTokenizer(fields, rowDelimiter);
 
       while (tokenizer.hasMoreTokens()) {
-        String [] pair = tokenizer.nextToken().trim().split(columnDelimiter);
+        String entry = tokenizer.nextToken().trim();
+        String[] pair = entry.split(columnDelimiter, MAP_ENTRY_PARTS);
+        if (pair.length < MAP_ENTRY_PARTS) {
+          log.warn(AppLogMessage.message("#Converter - skipping entry without a column delimiter: {}", entry));
+          continue;
+        }
         maps.put(pair[0], pair[1]);
       }
       return maps;

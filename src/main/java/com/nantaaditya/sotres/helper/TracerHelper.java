@@ -50,15 +50,9 @@ public class TracerHelper {
   }
 
   /**
-   * Reads back a value set by {@link #setBaggage}. Deliberately reads MDC, not
-   * {@code baggageManager.getAllBaggage()}: {@code BaggageManager.getBaggage(name)} builds a
-   * fresh, unregistered baggage handle on every call, bound to whatever span happens to be
-   * current at that instant — a value written through one such handle is not reliably visible to
-   * a different handle created later for the same name, even within the same thread and request
-   * (confirmed empirically; see docs/POST_MIGRATION_REMEDIATION_PLAN.md Phase 7). MDC has no such
-   * per-call rebinding and is what every caller of {@link #setBaggage} already gets populated for
-   * free, so it is the one channel proven to round-trip correctly for this codebase's
-   * one-thread-per-request-or-message model.
+   * Reads back a value set by {@link #setBaggage}, from MDC on purpose: a baggage handle from
+   * {@code BaggageManager.getBaggage} is bound to the current span, so a value written through one
+   * handle is not reliably visible through another.
    */
   public String getBaggage(HeaderConstant header) {
     return MDC.get(header.getHeader());

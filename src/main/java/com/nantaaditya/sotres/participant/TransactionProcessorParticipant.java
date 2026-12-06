@@ -45,13 +45,11 @@ import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
 
 /**
- * {@code process} runs on the ISO client's message thread and must never block. It hands the transaction
- * off to {@link #ISO_TRANSACTION_EXECUTOR} immediately; the executor's {@code apps.async
- * .configurations.isoTransaction.rejection-policy} MUST stay {@code ABORT} (see
- * {@link com.nantaaditya.sotres.properties.embedded.AsyncConfiguration}) — {@code CALLER_RUNS}
- * would run a full transaction (JSLT + JDBC + outbound REST) on the message thread itself once the
- * pool saturates, stalling every ISO8583 connection sharing it. A rejection here is treated as a
- * normal, non-blocking shed (a request is answered DE39=96, a reply is dropped), not an error.
+ * {@code process} runs on the ISO client's message thread and must never block: it hands the
+ * transaction to {@link #ISO_TRANSACTION_EXECUTOR}. That executor's rejection policy MUST stay
+ * {@code ABORT} (see {@link com.nantaaditya.sotres.properties.embedded.AsyncConfiguration}); with
+ * {@code CALLER_RUNS} a saturated pool would run a whole transaction on the message thread and stall
+ * every connection. A rejection is a normal shed: a request is answered DE39=96, a reply is dropped.
  */
 @Log4j2
 @Component
@@ -70,9 +68,7 @@ public class TransactionProcessorParticipant {
   private final Tracer tracer;
   private final Executor isoTransactionExecutor;
   private final Semaphore inFlightBulkhead;
-  // How long a transaction waits at the door for a bulkhead permit before it is shed with DE39=96.
-  // Set to flightQueueTimeOut (the transaction's whole life budget): waiting longer is pointless
-  // (it would be dead anyway), waiting less would shed transactions that still had time to finish.
+  // wait for a bulkhead permit, up to the transaction's whole life budget (flightQueueTimeOut)
   private final long inFlightAcquireTimeoutMs;
   private final IsoMessageProperties isoMessageProperties;
   private final HealthCheckHelper healthCheckHelper;
@@ -133,15 +129,19 @@ public class TransactionProcessorParticipant {
     Observation observation = isoContext.observation();
     Span span = isoContext.span();
     Map<String, String> mdc = isoContext.mdc();
+    // once true, someone else ends the observation and the span and may already have answered
+    boolean handedOver = false;
 
     try (SpanInScope _ = tracer.withSpan(span)) {
       if (InboundKind.UNLISTED_REPLY == inbound.kind()) {
+        handedOver = true;
         dropUnlistedReply(isoMessage, observation, span);
         return;
       }
 
       Optional<IsoResponseCode> refusal = findRefusal(isoMessage);
       if (refusal.isPresent()) {
+        handedOver = true;
         refuse(ctx, isoMessage, observation, span, refusal.get());
         return;
       }
@@ -150,15 +150,19 @@ public class TransactionProcessorParticipant {
       ObservationHelper.createTransactionContext(observation, fields.rrn(), fields.isoFeature());
       isoResponseSender.publishIsoEvent(observation, isoMessage, IsoResponseSender.ISO_REQUEST_EVENT, IsoMessageLoggerHelper.INCOMING_ISO);
 
-      // hand the transaction off to a (virtual) worker thread
       isoTransactionExecutor.execute(() -> handleTransaction(ctx, isoMessage, inbound, observation, span, mdc));
+      handedOver = true;
 
-      // logged here, still inside the span scope -- logging after the try block runs after
-      // restoreCallerMdc() below has already wiped trace_id/span_id from MDC back to the
-      // caller's pre-message state, so it would always log with a null trace/span context.
+      // logged inside the span scope: after the finally block the trace ids are gone from MDC
       log.info(AppLogMessage.message("#Transaction - message with RRN {} received", fields.rrn()));
     } catch (RejectedExecutionException rejected) {
-      handleRejectedTransaction(ctx, isoMessage, rejected, observation, span);
+      shed(ctx, isoMessage, rejected, "executor saturated", observation, span);
+    } catch (RuntimeException failure) {
+      if (handedOver) {
+        log.error(AppLogMessage.message("#Transaction - failed after the message was handed over").error(failure));
+      } else {
+        shed(ctx, isoMessage, failure, "unexpected failure before hand-off", observation, span);
+      }
     } finally {
       tracerHelper.restoreCallerMdc(isoContext);
     }
@@ -167,15 +171,18 @@ public class TransactionProcessorParticipant {
   // a response is never answered: the code only marks the log and the observation
   private void dropUnlistedReply(IsoMessage isoMessage, Observation observation, Span span) {
 
-    IsoFields fields = IsoFields.of(isoMessage);
-    String code = IsoResponseCode.UNABLE_TO_ROUTE_TRANSACTION.getCode();
-    log.error(AppLogMessage.message("#Transaction - unregistered reply {} with RRN {} dropped [{}]",
-        fields.selector(), fields.rrn(), code));
-    isoMessageLoggerHelper.logIsoMessage(isoMessage, IsoMessageLoggerHelper.INCOMING_ISO);
-    ObservationHelper.createTransactionContext(observation, fields.rrn(), fields.isoFeature());
-    ObservationHelper.observeResponse(observation, code, null);
-    observation.stop();
-    span.end();
+    try {
+      IsoFields fields = IsoFields.of(isoMessage);
+      String code = IsoResponseCode.UNABLE_TO_ROUTE_TRANSACTION.getCode();
+      log.error(AppLogMessage.message("#Transaction - unregistered reply {} with RRN {} dropped [{}]",
+          fields.selector(), fields.rrn(), code));
+      isoMessageLoggerHelper.logIsoMessage(isoMessage, IsoMessageLoggerHelper.INCOMING_ISO);
+      ObservationHelper.createTransactionContext(observation, fields.rrn(), fields.isoFeature());
+      ObservationHelper.observeResponse(observation, code, null);
+    } finally {
+      observation.stop();
+      span.end();
+    }
   }
 
   // only requests are refused: replies still pass, what we sent may already have been processed
@@ -196,14 +203,17 @@ public class TransactionProcessorParticipant {
   private void refuse(ChannelHandlerContext ctx, IsoMessage isoMessage,
       Observation observation, Span span, IsoResponseCode code) {
 
-    log.warn(AppLogMessage.message("#Transaction - refusing RRN {} with {}",
-        IsoFields.of(isoMessage).rrn(), code));
-    isoMessageLoggerHelper.logIsoMessage(isoMessage, IsoMessageLoggerHelper.INCOMING_ISO);
-    ParticipantContext participantContext = new ParticipantContext();
-    participantContext.onUpdate(ctx, isoMessage, null, null, observation);
-    isoResponseSender.sendResponseWithObservation(participantContext, code.getCode(), null);
-    observation.stop();
-    span.end();
+    try {
+      log.warn(AppLogMessage.message("#Transaction - refusing RRN {} with {}",
+          IsoFields.of(isoMessage).rrn(), code));
+      isoMessageLoggerHelper.logIsoMessage(isoMessage, IsoMessageLoggerHelper.INCOMING_ISO);
+      ParticipantContext participantContext = new ParticipantContext();
+      participantContext.onUpdate(ctx, isoMessage, null, null, observation);
+      isoResponseSender.sendResponseWithObservation(participantContext, code.getCode(), null);
+    } finally {
+      observation.stop();
+      span.end();
+    }
   }
 
   private void handleTransaction(ChannelHandlerContext ctx, IsoMessage isoMessage,
@@ -212,11 +222,8 @@ public class TransactionProcessorParticipant {
     ParticipantContext participantContext = new ParticipantContext();
     boolean acquired = false;
 
-    // Propagate the worker thread's base MDC (x-request-id, etc.) BEFORE opening the span/
-    // observation scope below: MDCScopeDecorator additively MDC.puts traceId/spanId as a side
-    // effect of the scope opening. Doing this the other way around — setContextMap after the
-    // scope is already open — replaces the whole context map and discards those keys (see
-    // docs/POST_MIGRATION_REMEDIATION_PLAN.md Phase 7D).
+    // must come before the scopes open: setContextMap replaces the map and would drop the
+    // traceId/spanId that opening them puts into MDC
     MDC.setContextMap(mdc);
     try (SpanInScope _ = tracer.withSpan(span);
         Observation.Scope _ = observation.openScope()) {
@@ -277,24 +284,38 @@ public class TransactionProcessorParticipant {
     }
   }
 
-  // executor pool + queue saturated — shed here, on the message thread, rather than let
-  // CallerRunsPolicy (or any blocking fallback) run the transaction on this thread
-  private void handleRejectedTransaction(ChannelHandlerContext ctx, IsoMessage isoMessage,
-      RejectedExecutionException rejected, Observation observation, Span span) {
+  // the transaction never started: answer on the message thread instead of running it there.
+  // Never throws: the message may be the very reason it never started, and the observation and
+  // the span must end either way.
+  private void shed(ChannelHandlerContext ctx, IsoMessage isoMessage, RuntimeException cause,
+      String reason, Observation observation, Span span) {
 
-    log.error(AppLogMessage.message("#Transaction - executor saturated, shedding RRN {}",
-        IsoFields.of(isoMessage).rrn()).error(rejected));
-    // only a request has someone waiting for an answer; a reply is dropped
-    if (IsoFieldHelper.isMTIRequest(isoMessage.getType())) {
-      ParticipantContext participantContext = new ParticipantContext();
-      participantContext.onUpdate(ctx, isoMessage, null, null, observation);
-      isoResponseSender.sendResponseWithObservation(
-          participantContext, IsoResponseCode.SYSTEM_MALFUNCTION.getCode(), rejected);
-    } else {
-      observation.error(rejected);
+    try {
+      log.error(AppLogMessage.message("#Transaction - {}, shedding RRN {}", reason,
+          readableRrn(isoMessage)).error(cause));
+      // only a request has someone waiting for an answer; a reply is dropped
+      if (IsoFieldHelper.isMTIRequest(isoMessage.getType())) {
+        ParticipantContext participantContext = new ParticipantContext();
+        participantContext.onUpdate(ctx, isoMessage, null, null, observation);
+        isoResponseSender.sendResponseWithObservation(
+            participantContext, IsoResponseCode.SYSTEM_MALFUNCTION.getCode(), cause);
+      } else {
+        observation.error(cause);
+      }
+    } catch (RuntimeException failure) {
+      log.error(AppLogMessage.message("#Transaction - shedding failed").error(failure));
+    } finally {
+      observation.stop();
+      span.end();
     }
-    observation.stop();
-    span.end();
+  }
+
+  private static String readableRrn(IsoMessage isoMessage) {
+    try {
+      return IsoFields.of(isoMessage).rrn();
+    } catch (RuntimeException unreadable) {
+      return "unreadable";
+    }
   }
 
   private Optional<AbstractTransactionHandler> findTransactionHandler(RequestContext requestContext) {

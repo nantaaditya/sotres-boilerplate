@@ -12,15 +12,10 @@ import lombok.extern.log4j.Log4j2;
 import org.springframework.stereotype.Component;
 
 /**
- * Tracks the in-flight {@link ContextDTO} (and any additional error detail) for each HTTP
- * request, keyed by request id. Entries are removed explicitly by {@link #cleanUp} at the end of
- * every request; the two Caffeine caches (built via {@link CaffeineCacheHelper}, named
- * {@value #CONTEXT_CACHE}/{@value #ADDITIONAL_CONTEXT_CACHE} under
- * {@code apps.cache.configurations}) add a write-expiry TTL as a backstop against a leaked entry
- * on any path that skips that cleanup — a plain unbounded map had no such safety net. A removal
- * listener on both caches ({@link #logIfLeaked}) warns whenever an entry is actually reclaimed by
- * that TTL rather than by {@link #cleanUp}, so a leaking request path shows up in logs instead of
- * silently growing the cache until eviction.
+ * Tracks the in-flight {@link ContextDTO} (and any additional error detail) per HTTP request, keyed
+ * by request id. {@link #cleanUp} removes entries at the end of every request; the caches'
+ * write-expiry TTL (under {@code apps.cache.configurations}) is only a backstop, and
+ * {@link #logIfLeaked} warns when it, rather than {@link #cleanUp}, reclaims an entry.
  */
 @Log4j2
 @Component
@@ -91,14 +86,9 @@ public class ContextHelper {
   }
 
   /**
-   * Removes this request's tracked context/additional-data entries. Deliberately does not touch
-   * MDC: {@code HeaderFilter} is the sole owner of the request thread's MDC lifecycle (it
-   * snapshots on entry and restores/clears in its own {@code finally}, after the whole filter
-   * chain — including Logbook's post-chain response logging — has run). This is called from
-   * {@code EventLogInterceptor.afterCompletion}, which fires before that chain unwinds; clearing
-   * MDC here used to wipe {@code traceId}/{@code spanId}/the request-id baggage key before
-   * Logbook's response-side log line could pick them up (see
-   * docs/POST_MIGRATION_REMEDIATION_PLAN.md Phase 7).
+   * Removes this request's entries. Deliberately leaves MDC alone: {@code HeaderFilter} owns it and
+   * clears it after the filter chain, and this runs earlier (from {@code afterCompletion}), so
+   * clearing here would wipe the trace ids before Logbook logs the response.
    */
   public void cleanUp(String requestId) {
     contexts.invalidate(requestId);

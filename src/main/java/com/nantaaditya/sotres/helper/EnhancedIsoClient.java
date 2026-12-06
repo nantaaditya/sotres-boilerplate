@@ -127,31 +127,22 @@ public class EnhancedIsoClient
           IsoResponseSender.ISO_REQUEST_EVENT, IsoMessageLoggerHelper.OUTGOING_ISO);
 
       sendAsync(request).sync();
-      IsoMessage response = pending.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
-      return response;
+      return pending.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
     } catch (TimeoutException e) {
-      correlationRegistry.cancel(correlationId);
-      log.error(AppLogMessage.message("#API - no response within {} for key {}", timeout, correlationId).error(e));
-      ObservationHelper.observeResponse(observation, IsoResponseCode.SUSPEND_TRANSACTION.getCode(), e);
-      return constructErrorResponse(request, IsoResponseCode.SUSPEND_TRANSACTION);
+      return failed(request, correlationId, observation, IsoResponseCode.SUSPEND_TRANSACTION, e,
+          AppLogMessage.message("#API - no response within {} for key {}", timeout, correlationId));
     } catch (ExecutionException e) {
-      correlationRegistry.cancel(correlationId);
       IsoResponseCode code = e.getCause() instanceof TimeoutException
           ? IsoResponseCode.SUSPEND_TRANSACTION : IsoResponseCode.SYSTEM_MALFUNCTION;
-      log.error(AppLogMessage.message("#API - response failed for key {}", correlationId).error(e));
-      ObservationHelper.observeResponse(observation, code.getCode(), e);
-      return constructErrorResponse(request, code);
+      return failed(request, correlationId, observation, code, e,
+          AppLogMessage.message("#API - response failed for key {}", correlationId));
     } catch (InterruptedException e) {
-      correlationRegistry.cancel(correlationId);
       Thread.currentThread().interrupt();
-      log.error(AppLogMessage.message("#API - interrupted awaiting response for key {}", correlationId).error(e));
-      ObservationHelper.observeResponse(observation, IsoResponseCode.SYSTEM_MALFUNCTION.getCode(), e);
-      return constructErrorResponse(request, IsoResponseCode.SYSTEM_MALFUNCTION);
+      return failed(request, correlationId, observation, IsoResponseCode.SYSTEM_MALFUNCTION, e,
+          AppLogMessage.message("#API - interrupted awaiting response for key {}", correlationId));
     } catch (Exception e) {
-      correlationRegistry.cancel(correlationId);
-      log.error(AppLogMessage.message("#API - send/response error for key {}", correlationId).error(e));
-      ObservationHelper.observeResponse(observation, IsoResponseCode.SYSTEM_MALFUNCTION.getCode(), e);
-      return constructErrorResponse(request, IsoResponseCode.SYSTEM_MALFUNCTION);
+      return failed(request, correlationId, observation, IsoResponseCode.SYSTEM_MALFUNCTION, e,
+          AppLogMessage.message("#API - send/response error for key {}", correlationId));
     } finally {
       span.end();
       observation.stop();
@@ -178,6 +169,14 @@ public class EnhancedIsoClient
     if (!IsoFields.of(request).hasProductIndicator()) {
       throw new IllegalArgumentException("transaction requires a product indicator (PI) in DE48");
     }
+  }
+
+  private IsoMessage failed(IsoMessage request, String correlationId, Observation observation,
+      IsoResponseCode code, Exception cause, AppLogMessage logMessage) {
+    correlationRegistry.cancel(correlationId);
+    log.error(logMessage.error(cause));
+    ObservationHelper.observeResponse(observation, code.getCode(), cause);
+    return constructErrorResponse(request, code);
   }
 
   private IsoMessage constructErrorResponse(IsoMessage request, IsoResponseCode responseCode) {

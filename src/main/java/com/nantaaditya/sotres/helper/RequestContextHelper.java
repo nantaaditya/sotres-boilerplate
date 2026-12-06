@@ -28,6 +28,19 @@ public class RequestContextHelper {
 
     IsoFields fields = IsoFields.of(isoMessage);
     RequestContext context = new RequestContext();
+    copyPlainFields(context, fields);
+
+    context.setTransaction(createTransaction(fields, systemPropertiesService));
+    context.setMerchant(createMerchant(isoMessage));
+    context.setReversal(createReversal(isoMessage));
+    context.setIsoFeatureConstant(fields.isoFeature());
+
+    applyCategory(context, isoCategory);
+
+    return context;
+  }
+
+  private static void copyPlainFields(RequestContext context, IsoFields fields) {
     context.setMti(fields.mti());
     context.setCardNo(fields.cardNo());
     context.setProcessingCode(fields.processingCode());
@@ -49,32 +62,14 @@ public class RequestContextHelper {
     context.setIssuerId(fields.issuerId());
     context.setAccountIdentification(fields.accountIdentification());
     context.setInvoiceNo(fields.invoiceNo());
+  }
 
-    context.setTransaction(createTransaction(fields, systemPropertiesService));
-    context.setMerchant(createMerchant(isoMessage));
-    context.setReversal(createReversal(isoMessage));
-    context.setIsoFeatureConstant(fields.isoFeature());
-
-    if (IsoCategory.LATE_RESPONSE == isoCategory) {
-      context.setLateResponse(true);
-    }
-
-    if (IsoCategory.ORPHAN == isoCategory) {
-      context.setOrphanResponse(true);
-    }
-
-    if (IsoCategory.EXTERNAL_REQUEST == isoCategory) {
-      context.setExternalRequest(true);
-    }
-
-    // any non-null, non-EXTERNAL_REQUEST classification means InboundClassifier already
-    // matched this message as a reply to something we sent via EnhancedIsoClient — never a fresh
-    // switch-initiated request needing our own ISO reply.
-    if (isoCategory != null && isoCategory != IsoCategory.EXTERNAL_REQUEST) {
-      context.setCallbackResponse(true);
-    }
-
-    return context;
+  private static void applyCategory(RequestContext context, IsoCategory isoCategory) {
+    context.setLateResponse(IsoCategory.LATE_RESPONSE == isoCategory);
+    context.setOrphanResponse(IsoCategory.ORPHAN == isoCategory);
+    context.setExternalRequest(IsoCategory.EXTERNAL_REQUEST == isoCategory);
+    // any other non-null category means InboundClassifier matched a reply to something we sent
+    context.setCallbackResponse(isoCategory != null && isoCategory != IsoCategory.EXTERNAL_REQUEST);
   }
 
   private static Transaction createTransaction(

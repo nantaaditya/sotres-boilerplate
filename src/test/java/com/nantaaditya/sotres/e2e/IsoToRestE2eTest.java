@@ -207,6 +207,44 @@ class IsoToRestE2eTest extends BaseIntegrationTest {
   }
 
   @Test
+  @DisplayName("0200 on a handler that returns response fields: the 0210 carries them in the reply")
+  void handlerFields_arePartOfTheReply() throws InterruptedException {
+    DOWNSTREAM.stubFor(post(urlEqualTo("/api/fields"))
+        .willReturn(aResponse()
+            .withHeader("Content-Type", "application/json")
+            .withBody("{\"response\":{\"code\":\"00\"},\"data\":{\"transaction\":{\"referenceId\":\"REF123456\"}}}")));
+
+    String rrn = "RRN000000091";
+    ISO_HOST.send(IsoMessages.authRequest("4111111111111111", "950000", 2500, nextStan(), rrn, "E004"));
+
+    IsoMessage reply = ISO_HOST.awaitMessage(
+        m -> m.getType() == 0x210 && rrn.equals(str(m, 37)), Duration.ofSeconds(10));
+
+    assertThat(reply).as("0210 reply").isNotNull();
+    assertThat(str(reply, 39)).isEqualTo("00");
+    assertThat(str(reply, 102)).isEqualTo("REF123456");
+  }
+
+  @Test
+  @DisplayName("0200 on a handler whose field cannot be written: the 0210 carries DE39=96 and no field")
+  void handlerFieldThatDoesNotFit_isAnswered96() throws InterruptedException {
+    DOWNSTREAM.stubFor(post(urlEqualTo("/api/fields"))
+        .willReturn(aResponse()
+            .withHeader("Content-Type", "application/json")
+            .withBody("{\"response\":{\"code\":\"00\"},\"data\":{\"transaction\":{\"referenceId\":\"" + "R".repeat(100) + "\"}}}")));
+
+    String rrn = "RRN000000092";
+    ISO_HOST.send(IsoMessages.authRequest("4111111111111111", "950000", 2500, nextStan(), rrn, "E004"));
+
+    IsoMessage reply = ISO_HOST.awaitMessage(
+        m -> m.getType() == 0x210 && rrn.equals(str(m, 37)), Duration.ofSeconds(10));
+
+    assertThat(reply).as("0210 reply").isNotNull();
+    assertThat(str(reply, 39)).isEqualTo("96");
+    assertThat(reply.hasField(102)).isFalse();
+  }
+
+  @Test
   @DisplayName("0200 with an unmapped selector (no handler): 0210 carries DE39=92 (unable to route)")
   void unableToRoute() throws InterruptedException {
     // Phase 2C-3 populates the ParticipantContext before the no-handler branch,

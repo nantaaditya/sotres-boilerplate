@@ -76,16 +76,11 @@ public class SystemPropertiesServiceImpl implements SystemPropertiesService {
   public SystemProperties upsert(TemplateGroup group, String selector, String value) {
     jsltTransformationHelper.validateTemplate(value);
 
-    SystemProperties entity = systemPropertiesRepository
+    systemPropertiesRepository.upsert(group.getGroup(), selector, value);
+    SystemProperties result = systemPropertiesRepository
         .findByGroupIdAndPropertyId(group.getGroup(), selector)
-        .map(existing -> existing.toBuilder().propertyValue(value).build())
-        .orElseGet(() -> SystemProperties.builder()
-            .groupId(group.getGroup())
-            .propertyId(selector)
-            .propertyValue(value)
-            .build()
-        );
-    SystemProperties result = systemPropertiesRepository.save(entity);
+        .orElseThrow(() -> new IllegalStateException(
+            "property vanished right after upsert: " + group.getGroup() + "/" + selector));
     jsltTransformationHelper.evictExpression(group, selector);
     return result;
   }

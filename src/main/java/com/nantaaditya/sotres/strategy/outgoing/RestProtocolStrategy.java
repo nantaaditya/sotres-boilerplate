@@ -2,6 +2,7 @@ package com.nantaaditya.sotres.strategy.outgoing;
 
 import com.nantaaditya.sotres.client.TransactionClient;
 import com.nantaaditya.sotres.helper.IsoFieldHelper;
+import com.nantaaditya.sotres.helper.IsoFieldWriter;
 import com.nantaaditya.sotres.helper.IsoFields;
 import com.nantaaditya.sotres.helper.IsoResponseSender;
 import com.nantaaditya.sotres.helper.ObservationHelper;
@@ -52,15 +53,17 @@ public class RestProtocolStrategy implements SenderProtocolStrategy {
   private final TransactionClient transactionClient;
   private final IsoResponseSender isoResponseSender;
   private final TracerHelper tracerHelper;
+  private final IsoFieldWriter isoFieldWriter;
 
   public RestProtocolStrategy(
       SystemPropertiesService systemPropertiesService,
       TransactionClient transactionClient, IsoResponseSender isoResponseSender,
-      TracerHelper tracerHelper) {
+      TracerHelper tracerHelper, IsoFieldWriter isoFieldWriter) {
     this.systemPropertiesService = systemPropertiesService;
     this.transactionClient = transactionClient;
     this.isoResponseSender = isoResponseSender;
     this.tracerHelper = tracerHelper;
+    this.isoFieldWriter = isoFieldWriter;
   }
 
   @Override
@@ -82,7 +85,8 @@ public class RestProtocolStrategy implements SenderProtocolStrategy {
   @Override
   public void handleResponse(ParticipantContext ctx) {
     ResponseContext response = ctx.getResponseContext();
-    log.debug(AppLogMessage.message("#Transaction - response from external").additionalData(response));
+    log.debug(AppLogMessage.message("#Transaction - response from external, code {}",
+        response == null ? null : response.getResponseCode()));
 
     try {
       if (response == null) {
@@ -100,9 +104,12 @@ public class RestProtocolStrategy implements SenderProtocolStrategy {
         String mappedResponseCode = mappingResponseCode(responseCode);
         log.info(AppLogMessage.message("#Transaction - response code from host: {} to internal response code: {}", responseCode, mappedResponseCode));
 
+        Map<Integer, String> fields = ctx.getTransactionHandler().responseFields(ctx);
+
         isoResponseSender.sendResponseWithObservation(ctx, mappedResponseCode, null, msg -> {
           IsoFieldHelper.setApprovalCode(msg, response.getApprovalCode());
           msg.setField(39, IsoType.ALPHA.value(mappedResponseCode, 2));
+          isoFieldWriter.write(msg, fields);
         });
       }
 
@@ -157,11 +164,11 @@ public class RestProtocolStrategy implements SenderProtocolStrategy {
   }
 
   private String mappingResponseCode(String responseCode) {
-    Map<String, String> responseCodeMapping = ConfigGroup.getMap(systemPropertiesService, ConfigGroup.RESPONSE_MAPPING);
-    if (responseCodeMapping == null || responseCodeMapping.isEmpty()) {
+    if (responseCode == null || responseCode.isBlank()) {
       return IsoResponseCode.SYSTEM_MALFUNCTION.getCode();
     }
-    return responseCodeMapping.getOrDefault(responseCode, IsoResponseCode.SYSTEM_MALFUNCTION.getCode());
+    Map<String, String> responseCodeMapping = ConfigGroup.getMap(systemPropertiesService, ConfigGroup.RESPONSE_MAPPING);
+    return responseCodeMapping == null ? responseCode : responseCodeMapping.getOrDefault(responseCode, responseCode);
   }
 
   private TransactionException translateError(RequestContext requestContext, Throwable throwable) {

@@ -18,6 +18,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+import com.nantaaditya.sotres.helper.EventBodyMasker;
 import com.nantaaditya.sotres.helper.JsltTransformationHelper;
 import com.nantaaditya.sotres.helper.RetryTemplateHelper;
 import com.nantaaditya.sotres.model.constant.HeaderConstant;
@@ -26,7 +27,9 @@ import com.nantaaditya.sotres.model.constant.ObservationConstant;
 import com.nantaaditya.sotres.model.constant.TemplateGroup;
 import com.nantaaditya.sotres.model.dto.RequestContext;
 import com.nantaaditya.sotres.model.dto.ResponseContext;
+import com.google.gson.Gson;
 import com.nantaaditya.sotres.properties.ClientProperties;
+import com.nantaaditya.sotres.properties.LogProperties;
 import com.nantaaditya.sotres.properties.embedded.ClientConfiguration;
 import com.nantaaditya.sotres.service.internal.SystemPropertiesService;
 import io.micrometer.observation.Observation;
@@ -58,6 +61,9 @@ import org.zalando.logbook.Logbook;
 @DisplayName("TransactionClient")
 @ExtendWith(MockitoExtension.class)
 class TransactionClientTest {
+
+  private static final LogProperties LOG_PROPERTIES =
+      new LogProperties(false, false, false, "cardNo", "json", "");
 
   private WireMockServer wireMockServer;
   private ObjectMapper objectMapper;
@@ -99,7 +105,8 @@ class TransactionClientTest {
 
     transactionClient = new TransactionClient(
         systemPropertiesService, jsltTransformationHelper, objectMapper, Logbook.builder().build(),
-        clientProperties, retryTemplateHelper, observationRegistry);
+        clientProperties, retryTemplateHelper, observationRegistry,
+          new EventBodyMasker(new Gson(), LOG_PROPERTIES));
     ReflectionTestUtils.setField(transactionClient, "applicationName", "test-app");
   }
 
@@ -132,6 +139,45 @@ class TransactionClientTest {
     ResponseContext ctx = transactionClient.send(buildRequest());
 
     assertThat(ctx.getResponseCode()).isEqualTo("00");
+  }
+
+  @Test
+  @DisplayName("send publishes the request and response events with the PAN masked")
+  void send_publishedEvents_haveThePanMasked() throws Exception {
+    java.util.List<String> events = new java.util.ArrayList<>();
+    observationRegistry.observationConfig().observationHandler(
+        new io.micrometer.observation.ObservationHandler<io.micrometer.observation.Observation.Context>() {
+          @Override
+          public boolean supportsContext(io.micrometer.observation.Observation.Context context) {
+            return true;
+          }
+
+          @Override
+          public void onEvent(io.micrometer.observation.Observation.Event event,
+              io.micrometer.observation.Observation.Context context) {
+            events.add(event.getContextualName());
+          }
+        });
+    JsonNode reqBody = objectMapper.readTree("{\"cardNo\":\"4111111111111111\"}");
+    JsonNode normalizedResp = objectMapper.readTree("{\"response\":{\"code\":\"00\"}}");
+    wireMockServer.stubFor(
+        post(urlPathEqualTo("/api/payment"))
+            .willReturn(aResponse()
+                .withStatus(200)
+                .withHeader("Content-Type", "application/json")
+                .withBody("{\"cpan\":\"4111111111111111\"}")));
+    when(systemPropertiesService.getProperty(ConfigGroup.PATH_MAPPING, "mapping"))
+        .thenReturn("20.00-NA:/api/payment");
+    when(jsltTransformationHelper.transform(eq(TemplateGroup.CLIENT_SPEC_REQUEST), anyString(), any()))
+        .thenReturn(reqBody);
+    when(jsltTransformationHelper.transform(eq(TemplateGroup.CLIENT_SPEC_RESPONSE), anyString(), any()))
+        .thenReturn(normalizedResp);
+
+    transactionClient.send(buildRequest());
+
+    assertThat(events).hasSize(2)
+        .noneMatch(event -> event.contains("4111111111111111"))
+        .allMatch(event -> event.contains("411111******1111"));
   }
 
   @Test
@@ -422,7 +468,8 @@ class TransactionClientTest {
 
       TransactionClient shortTimeoutClient = new TransactionClient(
           systemPropertiesService, jsltTransformationHelper, objectMapper, Logbook.builder().build(),
-          shortReadTimeoutProperties, retryTemplateHelper, observationRegistry);
+          shortReadTimeoutProperties, retryTemplateHelper, observationRegistry,
+          new EventBodyMasker(new Gson(), LOG_PROPERTIES));
       ReflectionTestUtils.setField(shortTimeoutClient, "applicationName", "test-app");
 
       assertThatThrownBy(() -> shortTimeoutClient.send(buildRequest()))
@@ -541,7 +588,8 @@ class TransactionClientTest {
 
       TransactionClient singleConnectionClient = new TransactionClient(
           systemPropertiesService, jsltTransformationHelper, objectMapper, Logbook.builder().build(),
-          singleConnectionProperties, retryTemplateHelper, observationRegistry);
+          singleConnectionProperties, retryTemplateHelper, observationRegistry,
+          new EventBodyMasker(new Gson(), LOG_PROPERTIES));
       ReflectionTestUtils.setField(singleConnectionClient, "applicationName", "test-app");
 
       ExecutorService executor = Executors.newFixedThreadPool(2);

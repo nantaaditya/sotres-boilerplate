@@ -18,38 +18,22 @@ import lombok.extern.log4j.Log4j2;
 import org.springframework.stereotype.Component;
 
 /**
- * Matches an outbound ISO8583 request to its inbound reply, and classifies how late that reply was.
- * Backs both correlation modes with one primitive:
+ * Matches an outbound ISO8583 request to its inbound reply and classifies how late the reply was.
+ * RESPONSE mode blocks on the future from {@link #register}; CALLBACK mode ignores it and
+ * {@code InboundClassifier} calls {@link #complete} when the reply arrives.
  *
+ * <p>Two Caffeine caches keyed by correlation id:
  * <ul>
- *   <li><b>RESPONSE</b> mode — {@link EnhancedIsoClient#send} blocks the calling (virtual) thread
- *       on the {@link CompletableFuture} returned by {@link #register(String)} until the reply
- *       arrives or its own bounded {@code get(timeout)} lapses.</li>
- *   <li><b>CALLBACK</b> mode — the caller ignores the future; the reply is delivered
- *       asynchronously by {@code InboundClassifier} calling {@link #complete}.</li>
+ *   <li>{@code inFlights}, TTL {@code flightQueueTimeOut}: holds the future. Expiry completes it
+ *       with a {@code TimeoutException}, best effort only, so a RESPONSE-mode caller relies on its
+ *       own {@code get(timeout)}.</li>
+ *   <li>{@code registered}, TTL {@code messageQueueTimeOut}: the longer grace window. A reply after
+ *       {@code inFlights} expired but inside this window is {@link IsoCategory#LATE_RESPONSE},
+ *       otherwise {@link IsoCategory#ORPHAN}.</li>
  * </ul>
  *
- * <p>Two time windows, each a Caffeine cache keyed by correlation id:
- *
- * <ul>
- *   <li>{@code inFlights} — TTL {@code flightQueueTimeOut}, the real-timeout window. Holds the
- *       future. On expiry the future is completed exceptionally with
- *       {@link java.util.concurrent.TimeoutException} (best-effort — Caffeine expiry is amortized,
- *       so a RESPONSE-mode caller relies on its own {@code get(timeout)}, not on this).</li>
- *   <li>{@code registered} — TTL {@code messageQueueTimeOut}, the longer grace window. A reply that
- *       arrives after {@code inFlights} expired but while this entry is still alive is
- *       {@link IsoCategory#LATE_RESPONSE} rather than {@link IsoCategory#ORPHAN}.</li>
- * </ul>
- *
- * <p><b>Both caches are TTL-only, never size-capped.</b> A size eviction would drop a legitimate
- * live correlation early (a spurious timeout, or a LATE_RESPONSE misclassified as ORPHAN).
- * Concurrency is already bounded upstream by the isoTransaction bulkhead {@code Semaphore}, and each
- * entry self-clears on its TTL, so the footprint is {@code arrivalRate x window}.
- *
- * <p>{@link #register} populates both windows; {@link #complete} on SUCCESS and {@link #cancel}
- * clear both. So a RESPONSE-mode caller that timed out and cancelled sees a later reply as ORPHAN,
- * while a CALLBACK-mode entry (never cancelled) lapses by TTL and a late reply within the grace
- * window is LATE_RESPONSE.
+ * <p>Both caches are TTL-only and never size-capped: a size eviction would drop a live correlation
+ * and misclassify its reply. The isoTransaction bulkhead bounds concurrency upstream.
  */
 @Log4j2
 @Component
@@ -82,12 +66,8 @@ public class CorrelationRegistry {
         UnaryOperator.identity()
     );
 
-    // Alert threshold: isoTransaction's bulkhead (see BulkheadConfiguration.resolvePermits) caps
-    // real in-flight admissions at maxPoolSize + queueCapacity + headroom (90+10+10=110 by
-    // default) -- correlation.inflight sustaining a value near that ceiling for more than a
-    // few seconds means the bulkhead itself, not just a slow downstream call, is saturated.
-    // correlation.registered includes the LATE_RESPONSE grace window on top, so it will always
-    // run somewhat higher; alert on inflight, use registered for trend/diagnosis.
+    // alert on inflight: near the bulkhead ceiling (BulkheadConfiguration.resolvePermits) it means
+    // the bulkhead is saturated; registered also holds the grace window, so it always runs higher
     Gauge.builder("correlation.inflight", inFlights, Cache::estimatedSize)
         .description("Pending ISO8583 correlations awaiting a reply (real-timeout window)")
         .register(meterRegistry);

@@ -15,6 +15,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -692,6 +693,111 @@ class TransactionProcessorParticipantTest {
       assertThat(MDC.getCopyOfContextMap()).isEqualTo(mdcBefore);
     }
 
+  }
+
+  @Nested
+  @DisplayName("onMessage — unexpected failure before the hand-off")
+  class FailureBeforeHandOff {
+
+    @Test
+    @DisplayName("a request is answered 96 and its span is ended, and no work is handed off")
+    void request_isShedAndSpanEnded() {
+      when(msg.getType()).thenReturn(512);
+      doThrow(new IllegalStateException("boom"))
+          .when(isoResponseSender).publishIsoEvent(any(), any(), any(), any());
+      Executor executor = mock(Executor.class);
+      TransactionProcessorParticipant p =
+          buildParticipant(List.of(routableHandler), new Semaphore(1), executor);
+
+      process(p);
+
+      verify(isoResponseSender).sendResponseWithObservation(
+          any(ParticipantContext.class), eq("96"), any(IllegalStateException.class));
+      verify(span).end();
+      verify(executor, never()).execute(any());
+    }
+
+    @Test
+    @DisplayName("a reply is dropped without an answer, but its span is still ended")
+    void reply_isDroppedAndSpanEnded() {
+      when(msg.getType()).thenReturn(0x210);
+      inbound = InboundMessage.callbackReply(IsoCategory.SUCCESS);
+      doThrow(new IllegalStateException("boom"))
+          .when(isoResponseSender).publishIsoEvent(any(), any(), any(), any());
+      TransactionProcessorParticipant p =
+          buildParticipant(List.of(routableHandler), new Semaphore(1), mock(Executor.class));
+
+      process(p);
+
+      verify(isoResponseSender, never()).sendResponseWithObservation(any(), any(), any());
+      verify(span).end();
+    }
+
+    @Test
+    @DisplayName("an unreadable RRN does not stop the shed: the request is still answered and the span ended")
+    void unreadableRrn_isStillShed() {
+      when(msg.getType()).thenReturn(512);
+      when(msg.getField(37)).thenThrow(new IllegalStateException("unreadable"));
+      TransactionProcessorParticipant p =
+          buildParticipant(List.of(routableHandler), new Semaphore(1), mock(Executor.class));
+
+      process(p);
+
+      verify(isoResponseSender).sendResponseWithObservation(
+          any(ParticipantContext.class), eq("96"), any(IllegalStateException.class));
+      verify(span).end();
+    }
+
+    @Test
+    @DisplayName("a failing answer in the shed does not escape, and the span is still ended")
+    void failingShedAnswer_doesNotEscape() {
+      when(msg.getType()).thenReturn(512);
+      doThrow(new IllegalStateException("boom"))
+          .when(isoResponseSender).publishIsoEvent(any(), any(), any(), any());
+      doThrow(new IllegalStateException("channel closed"))
+          .when(isoResponseSender).sendResponseWithObservation(any(), any(), any());
+      TransactionProcessorParticipant p =
+          buildParticipant(List.of(routableHandler), new Semaphore(1), mock(Executor.class));
+
+      process(p);
+
+      verify(span).end();
+    }
+  }
+
+  @Nested
+  @DisplayName("onMessage — failure while refusing a request")
+  class FailureWhileRefusing {
+
+    @BeforeEach
+    void signOff() {
+      healthCheckHelper.setIsSignedOn(false);
+      when(msg.getType()).thenReturn(512);
+    }
+
+    @Test
+    @DisplayName("an answer that fails after being written is not sent a second time")
+    void failingRefusal_isNotAnsweredTwice() {
+      doThrow(new IllegalStateException("channel closed"))
+          .when(isoResponseSender).sendResponseWithObservation(any(), any(), any());
+
+      process(participant);
+
+      verify(isoResponseSender, times(1)).sendResponseWithObservation(any(), any(), any());
+      verify(span).end();
+    }
+
+    @Test
+    @DisplayName("a failure before the answer still ends the span, and sends no answer")
+    void failureBeforeAnswer_endsSpan() {
+      doThrow(new IllegalStateException("log failed"))
+          .when(isoMessageLoggerHelper).logIsoMessage(any(), any());
+
+      process(participant);
+
+      verify(isoResponseSender, never()).sendResponseWithObservation(any(), any(), any());
+      verify(span).end();
+    }
   }
 
   @Nested

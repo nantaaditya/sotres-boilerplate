@@ -34,6 +34,10 @@ CREATE TABLE IF NOT EXISTS system_properties (
 CREATE INDEX IF NOT EXISTS idx_groupid
     ON system_properties(group_id);
 
+-- one row per property: the upsert relies on it, and two rows would break every lookup of that property
+CREATE UNIQUE INDEX IF NOT EXISTS uq_system_properties_group_property
+    ON system_properties(group_id, property_id);
+
 CREATE TABLE IF NOT EXISTS public.event_logs (
     id varchar(20) NOT NULL,
     client_id varchar(50),
@@ -47,3 +51,9 @@ CREATE TABLE IF NOT EXISTS public.event_logs (
     additional_data bytea,
     CONSTRAINT event_logs_pkey PRIMARY KEY (id)
 );
+
+-- the retention delete filters on created_date; request_id is how an operator finds one request
+CREATE INDEX IF NOT EXISTS idx_event_logs_created_date
+    ON event_logs(created_date);
+CREATE INDEX IF NOT EXISTS idx_event_logs_request_id
+    ON event_logs(request_id);

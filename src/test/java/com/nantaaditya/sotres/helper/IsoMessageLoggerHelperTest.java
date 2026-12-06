@@ -106,6 +106,32 @@ class IsoMessageLoggerHelperTest {
   }
 
   @Test
+  @DisplayName("toLogMessage never shows track 2 or the PIN block, whatever mask_fields says")
+  void trackAndPinAreAlwaysMasked() {
+    IsoMessage message = factory.newMessage(0x200);
+    message.setValue(35, "4111111111111111=2512", IsoType.LLVAR, 37);
+    message.setValue(52, "ABCDEF0123456789", IsoType.ALPHA, 16);
+
+    JsonLogIsoMessage result = helper.toLogMessage(message, "incoming");
+
+    assertThat(result.dataElements().get("35")).isEqualTo("*".repeat(21));
+    assertThat(result.dataElements().get("52")).isEqualTo("*".repeat(16));
+  }
+
+  @Test
+  @DisplayName("toLogMessage masks a configured field on an outgoing reply too")
+  void maskedFieldOnOutgoingReply() {
+    when(systemPropertiesService.getProperty(ConfigGroup.ISO8583_MASK_FIELDS, ConfigGroup.ISO8583_MASK_FIELDS.getPropertyId()))
+        .thenReturn("2,102");
+    IsoMessage reply = factory.newMessage(0x210);
+    reply.setValue(102, "REF123456789", IsoType.LLVAR, 28);
+
+    JsonLogIsoMessage result = helper.toLogMessage(reply, "outgoing");
+
+    assertThat(result.dataElements().get("102")).isNotEqualTo("REF123456789").contains("*");
+  }
+
+  @Test
   @DisplayName("toLogMessage handles unknown MTI as unknown direction")
   void testDirectionResolution_unknown() {
     IsoMessage message = factory.newMessage(0x999);

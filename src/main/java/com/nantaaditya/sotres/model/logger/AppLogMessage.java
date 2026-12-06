@@ -79,16 +79,18 @@ public class AppLogMessage implements Message {
     StringBuilder sb = new StringBuilder();
     int argIndex = 0;
 
-    for (int i = 0; i < this.message.length(); i++) {
+    int i = 0;
+    while (i < this.message.length()) {
       if (i < this.message.length() - 1 && this.message.charAt(i) == '{' && this.message.charAt(i + 1) == '}') {
         if (argIndex < this.parameters.length) {
           sb.append(this.parameters[argIndex++]);
         } else {
           sb.append("{}");
         }
-        i++;
+        i += 2;
       } else {
         sb.append(this.message.charAt(i));
+        i++;
       }
     }
 

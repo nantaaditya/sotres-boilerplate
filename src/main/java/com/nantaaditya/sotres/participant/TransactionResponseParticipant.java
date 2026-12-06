@@ -31,15 +31,13 @@ import org.springframework.stereotype.Component;
  * {@code EnhancedIsoClient.send(...)} and is blocked waiting for it. {@code InboundClassifier} has
  * already completed the correlation; this class only observes and logs the reply.
  *
- * <p>{@code complete} runs on the ISO client's message thread, same as {@link TransactionProcessorParticipant}
- * — the same {@code ABORT} rejection-policy requirement applies here too. A rejection has no ISO
- * reply to send, so it records the loss and stops the observation.
+ * <p>{@code complete} runs on the ISO client's message thread, so the executor's rejection policy
+ * must stay {@code ABORT} here too, as in {@link TransactionProcessorParticipant}. A rejection has
+ * no ISO reply to send: it records the loss and stops the observation.
  *
- * <p>Deliberately uses its own executor ({@link #ISO_TRANSACTION_EXECUTOR}), separate from
- * {@link TransactionProcessorParticipant}'s: a fast completion (just resolving a
- * {@code CompletableFuture}) must never queue behind a slow transaction (JSLT + JDBC + outbound
- * REST) on a shared pool — that starves any {@code EnhancedIsoClient.send()} caller blocked
- * waiting for the reply into a false timeout.
+ * <p>It has its own executor ({@link #ISO_TRANSACTION_EXECUTOR}) so that a quick completion never
+ * queues behind slow transactions, which would turn a blocked {@code EnhancedIsoClient.send()} into
+ * a false timeout.
  */
 @Log4j2
 @Component

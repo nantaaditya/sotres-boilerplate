@@ -9,9 +9,11 @@ import com.solab.iso8583.IsoMessage;
 import com.solab.iso8583.MessageFactory;
 import com.solab.iso8583.impl.SimpleTraceGenerator;
 import com.solab.iso8583.parse.ConfigParser;
+import com.solab.iso8583.parse.FieldParseInfo;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Optional;
 import lombok.extern.log4j.Log4j2;
 import org.xml.sax.InputSource;
 
@@ -19,6 +21,7 @@ import org.xml.sax.InputSource;
 public class MessageFactoryHelper {
 
   private final J8583MessageFactory j8583MessageFactory;
+  private final CustomMessageFactory<IsoMessage> isoMessageFactory;
 
   private static final int STAN = 1_000_000;
 
@@ -26,6 +29,7 @@ public class MessageFactoryHelper {
     try {
       CustomMessageFactory<IsoMessage> factory = getMessageFactory(packager);
       configureFactory(factory);
+      this.isoMessageFactory = factory;
       this.j8583MessageFactory = new J8583MessageFactory<>(factory, ISO8583Version.V1987, MessageOrigin.OTHER);
     } catch (IOException e) {
       throw new IllegalStateException("could not initialize packager: " + packager, e);
@@ -34,6 +38,11 @@ public class MessageFactoryHelper {
 
   public J8583MessageFactory getDefaultMessageFactory() {
     return this.j8583MessageFactory;
+  }
+
+  /** How the packager defines {@code field} of a message of type {@code mti}, if it does. */
+  public Optional<FieldParseInfo> fieldDefinition(int mti, int field) {
+    return isoMessageFactory.definitionOf(mti, field);
   }
 
   private CustomMessageFactory<IsoMessage> getMessageFactory(
@@ -64,7 +73,12 @@ public class MessageFactoryHelper {
     }
   }
 
-  static class CustomMessageFactory<T extends IsoMessage> extends MessageFactory<T> { }
+  static class CustomMessageFactory<T extends IsoMessage> extends MessageFactory<T> {
+    // parseMap is protected in the library
+    Optional<FieldParseInfo> definitionOf(int mti, int field) {
+      return Optional.ofNullable(parseMap.get(mti)).map(guide -> guide.get(field));
+    }
+  }
 
   static class CustomConfigParser extends ConfigParser {
     public static CustomMessageFactory createFromClasspathConfig(String path) throws IOException {
