@@ -695,6 +695,45 @@ class TransactionProcessorParticipantTest {
   }
 
   @Nested
+  @DisplayName("onMessage — unexpected failure before the hand-off")
+  class FailureBeforeHandOff {
+
+    @Test
+    @DisplayName("a request is answered 96 and its span is ended, and no work is handed off")
+    void request_isShedAndSpanEnded() {
+      when(msg.getType()).thenReturn(512);
+      doThrow(new IllegalStateException("boom"))
+          .when(isoResponseSender).publishIsoEvent(any(), any(), any(), any());
+      Executor executor = mock(Executor.class);
+      TransactionProcessorParticipant p =
+          buildParticipant(List.of(routableHandler), new Semaphore(1), executor);
+
+      process(p);
+
+      verify(isoResponseSender).sendResponseWithObservation(
+          any(ParticipantContext.class), eq("96"), any(IllegalStateException.class));
+      verify(span).end();
+      verify(executor, never()).execute(any());
+    }
+
+    @Test
+    @DisplayName("a reply is dropped without an answer, but its span is still ended")
+    void reply_isDroppedAndSpanEnded() {
+      when(msg.getType()).thenReturn(0x210);
+      inbound = InboundMessage.callbackReply(IsoCategory.SUCCESS);
+      doThrow(new IllegalStateException("boom"))
+          .when(isoResponseSender).publishIsoEvent(any(), any(), any(), any());
+      TransactionProcessorParticipant p =
+          buildParticipant(List.of(routableHandler), new Semaphore(1), mock(Executor.class));
+
+      process(p);
+
+      verify(isoResponseSender, never()).sendResponseWithObservation(any(), any(), any());
+      verify(span).end();
+    }
+  }
+
+  @Nested
   @DisplayName("handleTransaction — observation stopped exactly once on every exit path")
   class ObservationLifecycle {
 

@@ -129,6 +129,7 @@ public class TransactionProcessorParticipant {
     Observation observation = isoContext.observation();
     Span span = isoContext.span();
     Map<String, String> mdc = isoContext.mdc();
+    boolean handedOff = false;
 
     try (SpanInScope _ = tracer.withSpan(span)) {
       if (InboundKind.UNLISTED_REPLY == inbound.kind()) {
@@ -147,11 +148,19 @@ public class TransactionProcessorParticipant {
       isoResponseSender.publishIsoEvent(observation, isoMessage, IsoResponseSender.ISO_REQUEST_EVENT, IsoMessageLoggerHelper.INCOMING_ISO);
 
       isoTransactionExecutor.execute(() -> handleTransaction(ctx, isoMessage, inbound, observation, span, mdc));
+      handedOff = true;
 
       // logged inside the span scope: after the finally block the trace ids are gone from MDC
       log.info(AppLogMessage.message("#Transaction - message with RRN {} received", fields.rrn()));
     } catch (RejectedExecutionException rejected) {
-      handleRejectedTransaction(ctx, isoMessage, rejected, observation, span);
+      shed(ctx, isoMessage, rejected, "executor saturated", observation, span);
+    } catch (RuntimeException failure) {
+      if (handedOff) {
+        // the transaction now owns the observation and the span
+        log.error(AppLogMessage.message("#Transaction - failed after hand-off").error(failure));
+      } else {
+        shed(ctx, isoMessage, failure, "unexpected failure before hand-off", observation, span);
+      }
     } finally {
       tracerHelper.restoreCallerMdc(isoContext);
     }
@@ -267,20 +276,20 @@ public class TransactionProcessorParticipant {
     }
   }
 
-  // executor saturated: shed on the message thread instead of running the transaction on it
-  private void handleRejectedTransaction(ChannelHandlerContext ctx, IsoMessage isoMessage,
-      RejectedExecutionException rejected, Observation observation, Span span) {
+  // the transaction never started: answer on the message thread instead of running it there
+  private void shed(ChannelHandlerContext ctx, IsoMessage isoMessage, RuntimeException cause,
+      String reason, Observation observation, Span span) {
 
-    log.error(AppLogMessage.message("#Transaction - executor saturated, shedding RRN {}",
-        IsoFields.of(isoMessage).rrn()).error(rejected));
+    log.error(AppLogMessage.message("#Transaction - {}, shedding RRN {}", reason,
+        IsoFields.of(isoMessage).rrn()).error(cause));
     // only a request has someone waiting for an answer; a reply is dropped
     if (IsoFieldHelper.isMTIRequest(isoMessage.getType())) {
       ParticipantContext participantContext = new ParticipantContext();
       participantContext.onUpdate(ctx, isoMessage, null, null, observation);
       isoResponseSender.sendResponseWithObservation(
-          participantContext, IsoResponseCode.SYSTEM_MALFUNCTION.getCode(), rejected);
+          participantContext, IsoResponseCode.SYSTEM_MALFUNCTION.getCode(), cause);
     } else {
-      observation.error(rejected);
+      observation.error(cause);
     }
     observation.stop();
     span.end();
