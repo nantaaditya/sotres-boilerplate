@@ -34,6 +34,8 @@ public record RetryConfiguration(
   /** Parsed exception lists are stable for a given spec string; parse (and {@code Class.forName}) once. */
   private static final ConcurrentHashMap<String, List<Class<? extends Throwable>>> PARSE_CACHE =
       new ConcurrentHashMap<>();
+  // each entry of retryableExceptions is "<exception class>:<retryable true|false>"
+  private static final int EXCEPTION_SPEC_PARTS = 2;
 
   public List<Class<? extends Throwable>> getWhitelistedExceptions() {
     return getRetryableExceptionList(true);
@@ -56,7 +58,7 @@ public record RetryConfiguration(
     List<Class<? extends Throwable>> list = new ArrayList<>();
     while (tokens.hasMoreTokens()) {
       String[] token = tokens.nextToken().trim().split(":");
-      if (token.length != 2) {
+      if (token.length != EXCEPTION_SPEC_PARTS) {
         continue;
       }
 
