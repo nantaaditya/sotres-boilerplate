@@ -23,7 +23,9 @@ import com.nantaaditya.sotres.model.constant.ConfigGroup;
 import com.nantaaditya.sotres.service.internal.SystemPropertiesService;
 import com.solab.iso8583.IsoMessage;
 import java.time.Duration;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.logging.log4j.Level;
@@ -95,6 +97,8 @@ class InboundClassificationE2eTest extends BaseIntegrationTest {
     registry.add("client.configurations.transaction.hostname", DOWNSTREAM::baseUrl);
     registry.add("participant.configuration.pool.transaction.flight-queue-time-out", () -> IN_FLIGHT_MS);
     registry.add("participant.configuration.pool.transaction.message-queue-time-out", () -> 30000);
+    // the burst is about classification, so nothing in it may be shed for lack of capacity
+    registry.add("apps.async.configurations.isoTransaction.queue-capacity", () -> 500);
   }
 
   @BeforeEach
@@ -211,6 +215,33 @@ class InboundClassificationE2eTest extends BaseIntegrationTest {
       assertThat(completed.path("request_id").asText("")).isEqualTo(rrn);
       assertThat(received.path("request_id").asText("")).isEqualTo(rrn);
     });
+  }
+
+  @Test
+  @DisplayName("messages arriving back to back each keep their own classification")
+  void backToBackMessages_keepTheirOwnClassification() throws InterruptedException {
+    int pairs = 100;
+    for (int i = 0; i < pairs; i++) {
+      ISO_HOST.send(IsoMessages.callbackReply(
+          request("980000", String.format("BSTR%08d", i), "E777"), "E777", "00"));
+      ISO_HOST.send(request("990000", String.format("BSTQ%08d", i), "E999"));
+    }
+
+    Set<String> answered = new HashSet<>();
+    Set<String> codes = new HashSet<>();
+    IsoMessage answer;
+    while (answered.size() < pairs
+        && (answer = ISO_HOST.awaitMessage(m -> m.getType() == 0x210, Duration.ofSeconds(5))) != null) {
+      answered.add(answer.getField(37).toString());
+      codes.add(answer.getField(39).toString());
+    }
+
+    assertThat(answered).as("every request, and no reply, is answered")
+        .hasSize(pairs)
+        .allMatch(rrn -> rrn.startsWith("BSTQ"));
+    assertThat(codes).as("answered by routing, not shed").containsExactly("92");
+    await().atMost(Duration.ofSeconds(20)).untilAsserted(() ->
+        DOWNSTREAM.verify(pairs, postRequestedFor(urlEqualTo("/api/reply"))));
   }
 
   private void reloadConfiguration() {

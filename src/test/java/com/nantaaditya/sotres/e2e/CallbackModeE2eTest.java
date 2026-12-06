@@ -34,19 +34,7 @@ import org.springframework.test.context.DynamicPropertySource;
  * ({@code RequestContext.callbackResponse}), since there is nobody on the switch side waiting for
  * one.
  *
- * <p>Uses its own init script ({@code e2e/callback-mode-init.sql}) with {@code
- * registry.callback_selector} pre-seeded, because {@code InboundClassifier} captures
- * that selector list once, at client-connect time during context startup -- a
- * {@code systemPropertiesService.reload(...)} call from within the test would not reach the
- * already-constructed handler on the live connection.
- *
- * <p>Declares its own {@code ISO_HOST}/{@code DOWNSTREAM} rather than reusing
- * {@code SharedInfraE2eTestBase}'s: this test forces an ISO reconnect mid-run
- * ({@code ISO_HOST.disconnectClient()}), which -- when merged into a shared Spring context with
- * other e2e classes -- was found to leave the shared HikariCP connection pool broken for whichever
- * class runs next (observed: {@code HikariPool total=0}, cascading into ~50s
- * {@code systemPropertiesService.reload()} stalls in the following class). Keeping its own context
- * avoids that entirely.
+ * <p>Declares its own {@code ISO_HOST}/{@code DOWNSTREAM}, so it keeps its own Spring context.
  */
 class CallbackModeE2eTest extends BaseIntegrationTest {
 
@@ -92,16 +80,6 @@ class CallbackModeE2eTest extends BaseIntegrationTest {
     for (ConfigGroup group : ConfigGroup.values()) {
       systemPropertiesService.reload(group);
     }
-
-    // InboundClassifier reads registry.callback_selector once, at pipeline-construction
-    // time on connect -- and that first connect happens during context refresh, before
-    // SystemPropertiesServiceImpl.onStart() (ApplicationReadyEvent) populates the config cache.
-    // Force a reconnect now (config is definitely loaded by this point) so the handler bound to
-    // the live connection actually has the seeded selector.
-    ISO_HOST.disconnectClient();
-    await().atMost(Duration.ofSeconds(10)).until(() -> !ISO_HOST.isClientConnected());
-    await().atMost(Duration.ofSeconds(20)).until(ISO_HOST::isClientConnected);
-    await().atMost(Duration.ofSeconds(10)).until(healthCheckHelper::isSignedOn);
 
     DOWNSTREAM.resetAll();
     ISO_HOST.drain();
