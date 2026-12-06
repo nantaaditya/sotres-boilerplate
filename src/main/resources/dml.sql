@@ -18,7 +18,7 @@ VALUES
     (6, 'endpoint_path', 'mapping', '10.97-E001:/api/transaction'),
     (7, 'response', 'incoming_outgoing_mapping', '00:00'),
     (8, 'registry', 'callback_selector', '21.26-E001,21.26-E002,21.26-E003,21.36-E001,21.36-E002,21.36-E003,11.98-A001,11.98-A003'), -- CLIENT_REGISTRY_TYPE = CALLBACK (fire-and-forget mode)
-    (9, 'registry', 'response_selector', '21.26-E001,21.26-E002,21.26-E003,21.36-E001,21.36-E002,21.36-E003,11.98-A001,11.98-A003'); -- CLIENT_REGISTRY_TYPE = R
+    (9, 'registry', 'response_selector', '21.26-E001,21.26-E002,21.26-E003,21.36-E001,21.36-E002,21.36-E003,11.98-A001,11.98-A003'); -- CLIENT_REGISTRY_TYPE = RESPONSE (blocking send mode)
 
 -- the rows above carry explicit ids, so move the sequence past them or the next insert collides
-SELECT setval(pg_get_serial_sequence('system_properties', 'id'), (SELECT max(id) FROM system_properties));ESPONSE (blocking send mode)
+SELECT setval(pg_get_serial_sequence('system_properties', 'id'), (SELECT max(id) FROM system_properties));
