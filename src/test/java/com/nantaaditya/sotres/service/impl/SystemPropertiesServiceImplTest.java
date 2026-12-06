@@ -1,7 +1,8 @@
 package com.nantaaditya.sotres.service.impl;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.nantaaditya.sotres.entity.SystemProperties;
@@ -206,13 +207,23 @@ class SystemPropertiesServiceImplTest {
           .propertyValue("{\"result\": .value}").build();
 
       when(systemPropertiesRepository.findByGroupIdAndPropertyId("client_spec_request", "10.97-E001"))
-          .thenReturn(Optional.empty());
-      when(systemPropertiesRepository.save(any(SystemProperties.class))).thenReturn(saved);
+          .thenReturn(Optional.of(saved));
 
       SystemProperties sp = service.upsert(TemplateGroup.CLIENT_SPEC_REQUEST, "10.97-E001", "{\"result\": .value}");
 
+      verify(systemPropertiesRepository).upsert("client_spec_request", "10.97-E001", "{\"result\": .value}");
       assertThat(sp.getId()).isEqualTo(1L);
       assertThat(sp.getPropertyValue()).isEqualTo("{\"result\": .value}");
+    }
+
+    @Test
+    @DisplayName("fails when the row cannot be read back after the upsert")
+    void upsert_rowMissingAfterUpsert_throws() {
+      when(systemPropertiesRepository.findByGroupIdAndPropertyId("client_spec_request", "10.97-E001"))
+          .thenReturn(Optional.empty());
+
+      assertThatThrownBy(() -> service.upsert(TemplateGroup.CLIENT_SPEC_REQUEST, "10.97-E001", "{\"a\": 1}"))
+          .isInstanceOf(IllegalStateException.class);
     }
 
     @Test
@@ -224,11 +235,11 @@ class SystemPropertiesServiceImplTest {
       SystemProperties updated = existing.toBuilder().propertyValue("{\"new\": .value}").build();
 
       when(systemPropertiesRepository.findByGroupIdAndPropertyId("client_spec_request", "10.97-E001"))
-          .thenReturn(Optional.of(existing));
-      when(systemPropertiesRepository.save(updated)).thenReturn(updated);
+          .thenReturn(Optional.of(updated));
 
       SystemProperties sp = service.upsert(TemplateGroup.CLIENT_SPEC_REQUEST, "10.97-E001", "{\"new\": .value}");
 
+      verify(systemPropertiesRepository).upsert("client_spec_request", "10.97-E001", "{\"new\": .value}");
       assertThat(sp.getId()).isEqualTo(5L);
       assertThat(sp.getPropertyValue()).isEqualTo("{\"new\": .value}");
     }
@@ -247,8 +258,7 @@ class SystemPropertiesServiceImplTest {
           .id(1L).groupId("client_spec_request").propertyId("10.97-E001")
           .propertyValue("{\"result\": .value}").build();
       when(systemPropertiesRepository.findByGroupIdAndPropertyId("client_spec_request", "10.97-E001"))
-          .thenReturn(Optional.empty());
-      when(systemPropertiesRepository.save(any(SystemProperties.class))).thenReturn(saved);
+          .thenReturn(Optional.of(saved));
 
       SystemProperties sp = service.upsert(TemplateGroup.CLIENT_SPEC_REQUEST, "10.97-E001", "{\"result\": .value}");
       assertThat(sp.getId()).isEqualTo(1L);

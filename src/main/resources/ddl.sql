@@ -34,6 +34,10 @@ CREATE TABLE IF NOT EXISTS system_properties (
 CREATE INDEX IF NOT EXISTS idx_groupid
     ON system_properties(group_id);
 
+-- one row per property: the upsert relies on it, and two rows would break every lookup of that property
+CREATE UNIQUE INDEX IF NOT EXISTS uq_system_properties_group_property
+    ON system_properties(group_id, property_id);
+
 CREATE TABLE IF NOT EXISTS public.event_logs (
     id varchar(20) NOT NULL,
     client_id varchar(50),

@@ -34,6 +34,9 @@ CREATE TABLE IF NOT EXISTS system_properties (
 CREATE INDEX IF NOT EXISTS idx_groupid
     ON system_properties(group_id);
 
+CREATE UNIQUE INDEX IF NOT EXISTS uq_system_properties_group_property
+    ON system_properties(group_id, property_id);
+
 CREATE TABLE IF NOT EXISTS public.event_logs (
     id varchar(20) NOT NULL,
     client_id varchar(50),
@@ -64,7 +67,7 @@ INSERT INTO system_properties (id, group_id, property_id, property_value) VALUES
     (3, 'mti',           'outgoing',                   '272,528,1072,2064'),
     (4, 'mask_fields',   'iso8583',                    '2'),
     (5, 'currency',      'fractions',                  '360:2,840:2'),
-    (6, 'endpoint_path', 'mapping',                    '20.97-E001:/api/transaction,20.98-E002:/api/passthrough,20.96-E003:/api/deadletter'),
+    (6, 'endpoint_path', 'mapping',                    '20.97-E001:/api/transaction,20.98-E002:/api/passthrough,20.96-E003:/api/deadletter,20.95-E004:/api/fields'),
     -- 59:05 is deliberately non-identity (host code 59 -> ISO DE39 05) to exercise a real
     -- mapping translation, as opposed to 00:00/05:05/51:51 which happen to be identity.
     (7, 'response',      'incoming_outgoing_mapping',  '00:00,05:05,51:51,59:05'),
@@ -90,3 +93,6 @@ INSERT INTO system_properties (id, group_id, property_id, property_value) VALUES
 INSERT INTO system_properties (id, group_id, property_id, property_value) VALUES
     (102, 'client_spec_request', '20.96-E003',
      '{"cardNo": .cardNo, "rrn": .rrn, "stan": .stan}');
+
+-- explicit ids above: move the sequence past them so an upsert can insert
+SELECT setval(pg_get_serial_sequence('system_properties', 'id'), (SELECT max(id) FROM system_properties));
