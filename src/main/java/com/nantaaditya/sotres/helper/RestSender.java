@@ -18,9 +18,8 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientResponseException;
 
 /**
- * Blocking outbound HTTP sender built on {@link RestClient}. Modelled on the
- * spring-boilerplate-non-reactive {@code RestSender}, trimmed to what sotres needs
- * (single body type, optional {@link RetryTemplate}-backed retry).
+ * Blocking outbound HTTP sender built on {@link RestClient}, with optional {@link RetryTemplate}
+ * retry.
  *
  * <p>2xx and 4xx responses are returned to the caller (the body is mapped); any other status
  * raises {@code HttpServerErrorException}. {@link #executeWithRetry} delegates the attempt loop,

@@ -17,15 +17,12 @@ import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
 /**
- * Factory for {@link Semaphore} bulkhead beans — one per
- * {@code apps.bulkhead.configurations} entry, named {@code <key>Bulkhead} —
- * mirroring {@link AsyncTaskConfiguration}'s executor factory.
+ * Registers one {@link Semaphore} bulkhead bean per {@code apps.bulkhead.configurations} entry,
+ * named {@code <key>Bulkhead}, like {@link AsyncTaskConfiguration} does for executors.
  *
- * <p>Runs as a {@link BeanDefinitionRegistryPostProcessor} (before any component is
- * instantiated) rather than on {@code ApplicationReadyEvent}: {@link Semaphore} is a
- * JDK class that cannot be CGLIB-proxied under JPMS, so it can't be consumed through a
- * {@code @Lazy} proxy the way the executors are — the definitions must exist up front
- * so consumers can inject them directly by {@code @Qualifier}.
+ * <p>It is a {@link BeanDefinitionRegistryPostProcessor} because a {@link Semaphore} cannot be
+ * CGLIB-proxied under JPMS, so it cannot be injected through {@code @Lazy} and must exist before
+ * any consumer is created.
  */
 @Log4j2
 @Component
@@ -74,10 +71,8 @@ public class BulkheadConfiguration
   }
 
   /**
-   * Explicit {@code permits} wins. Otherwise derive from the {@link AsyncConfiguration} sharing
-   * this bulkhead's key: {@code maxPoolSize + queueCapacity + headroom}. This keeps the bulkhead
-   * from ever becoming its own out-of-sync bottleneck ahead of the executor's own admission
-   * control — resizing the pool automatically resizes the bulkhead with it.
+   * Explicit {@code permits} wins; otherwise {@code maxPoolSize + queueCapacity + headroom} of the
+   * {@link AsyncConfiguration} with the same key, so resizing the pool resizes the bulkhead.
    */
   int resolvePermits(String key, BulkheadPoolConfiguration config, AsyncTaskProperties asyncProperties) {
     if (config.headroom() < 0) {

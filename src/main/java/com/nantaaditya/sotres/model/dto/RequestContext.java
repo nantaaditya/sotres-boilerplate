@@ -19,31 +19,12 @@ import lombok.experimental.SuperBuilder;
 import org.apache.commons.lang3.StringUtils;
 
 /**
- * internal DTO to map ISO8583 message
- * cardNo => DE2
- * processingCode => DE3
- * transmissionDateTime => DE7
- * stan => DE11
- * localTransactionTime => DE12
- * localTransactionDate => DE13
- * expirationDate => DE14
- * settlementDate => DE15
- * captureDate => DE17
- * posEntryMode => DE22
- * acquiringInstitutionId => DE32
- * forwardingInstitutionId => DE33
- * rrn => DE37
- * cardAcceptorTerminalId => DE41
- * cardAcceptorId => DE42
- * additionalData => DE48
- * originalDataElement => DE90
- * issuerId => DE100
- * accountIdentification => DE102
- * invoiceNo => DE123
- * transaction => DE4, DE28, DE49
- * merchant => DE18, DE43
- * reversal => DE90
- * invoice => DE123
+ * Internal view of an ISO8583 request. Plain fields are DE2 cardNo, DE3 processingCode, DE7
+ * transmissionDateTime, DE11 stan, DE12/13 local time/date, DE14 expirationDate, DE15 settlementDate,
+ * DE17 captureDate, DE22 posEntryMode, DE32/33 acquiring/forwarding institution, DE37 rrn, DE41/42
+ * card acceptor terminal/id, DE48 additionalData, DE90 originalDataElement, DE100 issuerId, DE102
+ * accountIdentification, DE123 invoiceNo. Grouped: transaction (DE4, DE28, DE49), merchant (DE18,
+ * DE43), reversal (DE90), invoice (DE123).
  */
 @Data
 @SuperBuilder
@@ -81,9 +62,7 @@ public class RequestContext {
   private boolean lateResponse;
   private boolean orphanResponse;
   private boolean externalRequest;
-  // true when this inbound message is our own callback-mode request's correlated reply
-  // (IsoCategory SUCCESS/LATE_RESPONSE/ORPHAN) rather than a switch-initiated request — see
-  // IsoResponseSender.sendResponseWithObservation, which never writes an ISO reply when this is set.
+  // reply to our own callback-mode request; no ISO reply is ever written for it
   private boolean callbackResponse;
 
   private Transaction transaction;
@@ -192,7 +171,6 @@ public class RequestContext {
     );
   }
 
-  // TODO: change this mapping
   @Transient
   public String getSelector() {
     return IsoSelector.of(mti, processingCode, additionalData);

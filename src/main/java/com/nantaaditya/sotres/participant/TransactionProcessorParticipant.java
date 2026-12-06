@@ -45,13 +45,11 @@ import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
 
 /**
- * {@code process} runs on the ISO client's message thread and must never block. It hands the transaction
- * off to {@link #ISO_TRANSACTION_EXECUTOR} immediately; the executor's {@code apps.async
- * .configurations.isoTransaction.rejection-policy} MUST stay {@code ABORT} (see
- * {@link com.nantaaditya.sotres.properties.embedded.AsyncConfiguration}) — {@code CALLER_RUNS}
- * would run a full transaction (JSLT + JDBC + outbound REST) on the message thread itself once the
- * pool saturates, stalling every ISO8583 connection sharing it. A rejection here is treated as a
- * normal, non-blocking shed (a request is answered DE39=96, a reply is dropped), not an error.
+ * {@code process} runs on the ISO client's message thread and must never block: it hands the
+ * transaction to {@link #ISO_TRANSACTION_EXECUTOR}. That executor's rejection policy MUST stay
+ * {@code ABORT} (see {@link com.nantaaditya.sotres.properties.embedded.AsyncConfiguration}); with
+ * {@code CALLER_RUNS} a saturated pool would run a whole transaction on the message thread and stall
+ * every connection. A rejection is a normal shed: a request is answered DE39=96, a reply is dropped.
  */
 @Log4j2
 @Component
@@ -70,9 +68,7 @@ public class TransactionProcessorParticipant {
   private final Tracer tracer;
   private final Executor isoTransactionExecutor;
   private final Semaphore inFlightBulkhead;
-  // How long a transaction waits at the door for a bulkhead permit before it is shed with DE39=96.
-  // Set to flightQueueTimeOut (the transaction's whole life budget): waiting longer is pointless
-  // (it would be dead anyway), waiting less would shed transactions that still had time to finish.
+  // wait for a bulkhead permit, up to the transaction's whole life budget (flightQueueTimeOut)
   private final long inFlightAcquireTimeoutMs;
   private final IsoMessageProperties isoMessageProperties;
   private final HealthCheckHelper healthCheckHelper;
@@ -150,12 +146,9 @@ public class TransactionProcessorParticipant {
       ObservationHelper.createTransactionContext(observation, fields.rrn(), fields.isoFeature());
       isoResponseSender.publishIsoEvent(observation, isoMessage, IsoResponseSender.ISO_REQUEST_EVENT, IsoMessageLoggerHelper.INCOMING_ISO);
 
-      // hand the transaction off to a (virtual) worker thread
       isoTransactionExecutor.execute(() -> handleTransaction(ctx, isoMessage, inbound, observation, span, mdc));
 
-      // logged here, still inside the span scope -- logging after the try block runs after
-      // restoreCallerMdc() below has already wiped trace_id/span_id from MDC back to the
-      // caller's pre-message state, so it would always log with a null trace/span context.
+      // logged inside the span scope: after the finally block the trace ids are gone from MDC
       log.info(AppLogMessage.message("#Transaction - message with RRN {} received", fields.rrn()));
     } catch (RejectedExecutionException rejected) {
       handleRejectedTransaction(ctx, isoMessage, rejected, observation, span);
@@ -212,11 +205,8 @@ public class TransactionProcessorParticipant {
     ParticipantContext participantContext = new ParticipantContext();
     boolean acquired = false;
 
-    // Propagate the worker thread's base MDC (x-request-id, etc.) BEFORE opening the span/
-    // observation scope below: MDCScopeDecorator additively MDC.puts traceId/spanId as a side
-    // effect of the scope opening. Doing this the other way around — setContextMap after the
-    // scope is already open — replaces the whole context map and discards those keys (see
-    // docs/POST_MIGRATION_REMEDIATION_PLAN.md Phase 7D).
+    // must come before the scopes open: setContextMap replaces the map and would drop the
+    // traceId/spanId that opening them puts into MDC
     MDC.setContextMap(mdc);
     try (SpanInScope _ = tracer.withSpan(span);
         Observation.Scope _ = observation.openScope()) {
@@ -277,8 +267,7 @@ public class TransactionProcessorParticipant {
     }
   }
 
-  // executor pool + queue saturated — shed here, on the message thread, rather than let
-  // CallerRunsPolicy (or any blocking fallback) run the transaction on this thread
+  // executor saturated: shed on the message thread instead of running the transaction on it
   private void handleRejectedTransaction(ChannelHandlerContext ctx, IsoMessage isoMessage,
       RejectedExecutionException rejected, Observation observation, Span span) {
 

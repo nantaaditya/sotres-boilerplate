@@ -24,10 +24,8 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * Synchronous JSLT transform with a compile-once cache.
  *
- * <p>The cache value is {@code Optional<Expression>}; {@link Optional#empty()} is
- * the "no template configured, pass through" sentinel — it is cached like any
- * other entry (bounded by {@code expireAfterWrite}) so a mis-configured selector
- * no longer hits the DB on every message.
+ * <p>The cache value is {@code Optional<Expression>}; {@link Optional#empty()} means "no template,
+ * pass through" and is cached too, so a selector without a template does not hit the DB per message.
  */
 @Log4j2
 @Component
@@ -83,11 +81,9 @@ public class JsltTransformationHelper {
   }
 
   /**
-   * Rewarms the cache for every configured selector. A template that fails to compile is still
-   * cached as a pass-through (so live traffic degrades gracefully rather than throwing on every
-   * message for that selector) but is reported as {@code false} in the returned map, keyed
-   * {@code "<groupId>:<selector>"} — unlike the old behaviour, a broken template no longer looks
-   * identical to a successful reload.
+   * Rewarms the cache for every configured selector. A template that fails to compile is cached as
+   * a pass-through, so live traffic keeps flowing, and reported as {@code false} in the result,
+   * keyed {@code "<groupId>:<selector>"}.
    */
   public Map<String, Boolean> evictAll() {
     expressionCache.invalidateAll();
@@ -137,11 +133,9 @@ public class JsltTransformationHelper {
   }
 
   /**
-   * Reloads one direction's template. A compile failure is still cached as a pass-through (so
-   * this reload attempt doesn't make live traffic for the selector any worse than it already
-   * was) but is thrown here as {@link InvalidTemplateException} so the caller — an operator
-   * hitting the reload endpoint — is told loudly that the reload did not actually take effect,
-   * instead of getting a {@code 200 OK} echoing the broken template text as if it succeeded.
+   * Reloads one direction's template. A compile failure is cached as a pass-through but thrown as
+   * {@link InvalidTemplateException}, so the operator on the reload endpoint learns it did not take
+   * effect.
    */
   private String reloadOne(TemplateGroup group, String selector) {
     String template = rawTemplate(group, selector);
@@ -177,23 +171,17 @@ public class JsltTransformationHelper {
   }
 
   /**
-   * JSLT ({@code com.schibsted.spt.data.jslt}) only understands Jackson 2
-   * {@code com.fasterxml.jackson.databind.JsonNode} - it has no Jackson 3 release (tracked at
-   * schibsted/jslt#380). The app's native JSON type is Jackson 3 ({@link JsonNode} here is
-   * {@code tools.jackson.databind.JsonNode}); this is the one conversion boundary where the two
-   * meet, via a byte round-trip through a private, non-Spring-managed Jackson 2 {@code
-   * ObjectMapper}. Remove this boundary once JSLT ships Jackson 3 support.
+   * JSLT only understands Jackson 2 and has no Jackson 3 release (schibsted/jslt#380). This is the
+   * one place where the two meet, via a byte round-trip through a private Jackson 2 mapper. Remove
+   * it once JSLT supports Jackson 3.
    */
   private static final com.fasterxml.jackson.databind.ObjectMapper JACKSON2_MAPPER =
       buildJackson2Mapper();
 
   /**
-   * Both settings are required to preserve exact BigDecimal scale on decimal literals (e.g.
-   * "1234.50") through this boundary - verified empirically, neither alone is sufficient:
-   * {@code USE_BIG_DECIMAL_FOR_FLOATS} makes the tree parser produce a DecimalNode instead of a
-   * DoubleNode, but Jackson 2's default {@code JsonNodeFactory} still normalizes
-   * (strips trailing zeroes from) the BigDecimal inside that DecimalNode unless
-   * {@code withExactBigDecimals(true)} is also set.
+   * Both settings are needed to keep the scale of "1234.50": {@code USE_BIG_DECIMAL_FOR_FLOATS}
+   * yields a DecimalNode, and only {@code withExactBigDecimals(true)} stops the default factory
+   * from stripping its trailing zeroes.
    */
   private static com.fasterxml.jackson.databind.ObjectMapper buildJackson2Mapper() {
     com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper()
@@ -203,11 +191,8 @@ public class JsltTransformationHelper {
   }
 
   /**
-   * The shared, Spring-managed {@link #objectMapper} (Jackson 3) also strips trailing BigDecimal
-   * zeroes by default on {@code readTree} - same class of bug as {@link #JACKSON2_MAPPER}, just on
-   * the Jackson 3 side. Rather than reconfigure the app-wide bean, this is a separate, locally-scoped
-   * reader used only for the final re-parse in {@link #toJackson3}, verified empirically to need
-   * both settings together (neither alone is sufficient, mirroring the Jackson 2 side).
+   * The Jackson 3 side of the same problem: the shared mapper strips trailing BigDecimal zeroes, so
+   * the re-parse in {@link #toJackson3} uses this local reader instead of reconfiguring the bean.
    */
   private static final ObjectMapper JACKSON3_EXACT_READER = JsonMapper.builder()
       .disable(JsonNodeFeature.STRIP_TRAILING_BIGDECIMAL_ZEROES)
