@@ -10,10 +10,12 @@ import com.nantaaditya.sotres.model.dto.ContextDTO;
 import com.nantaaditya.sotres.model.dto.TransactionException;
 import io.micrometer.observation.Observation;
 import io.micrometer.observation.Observation.Context;
+import java.util.concurrent.TimeoutException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -125,6 +127,16 @@ class ObservationHelperTest {
       verify(observation).lowCardinalityKeyValue("error", "java.lang.IllegalArgumentException");
       verify(observation).event(any());
       verify(observation).error(txException);
+    }
+
+    @Test
+    @DisplayName("publishes the exception class when the error has no message")
+    void observeResponse_errorWithoutMessage_publishesItsClass() {
+      ObservationHelper.observeResponse(observation, "68", new TimeoutException());
+
+      ArgumentCaptor<Observation.Event> event = ArgumentCaptor.forClass(Observation.Event.class);
+      verify(observation).event(event.capture());
+      assertThat(event.getValue().getContextualName()).isEqualTo("java.util.concurrent.TimeoutException");
     }
 
     @Test

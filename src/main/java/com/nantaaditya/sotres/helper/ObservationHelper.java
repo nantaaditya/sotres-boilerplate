@@ -8,6 +8,7 @@ import io.micrometer.common.KeyValue;
 import io.micrometer.observation.Observation;
 import io.micrometer.observation.Observation.Context;
 import io.micrometer.observation.Observation.Event;
+import java.util.Objects;
 import java.util.Optional;
 import lombok.extern.log4j.Log4j2;
 
@@ -53,7 +54,8 @@ public class ObservationHelper {
       .ifPresent(t -> {
         String exceptionClass = getExceptionClass(t);
         observation.lowCardinalityKeyValue(ERROR, exceptionClass);
-        publishEvent(observation, ERROR, t.getMessage());
+        // some errors carry no message (a lapsed Future.get), and the tracer rejects a null event
+        publishEvent(observation, ERROR, Objects.requireNonNullElse(t.getMessage(), exceptionClass));
         observation.error(t);
       });
   }

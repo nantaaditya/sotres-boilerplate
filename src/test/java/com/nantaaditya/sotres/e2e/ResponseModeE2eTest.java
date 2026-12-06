@@ -102,6 +102,29 @@ class ResponseModeE2eTest extends BaseIntegrationTest {
   }
 
   @Test
+  @DisplayName("a reply arriving after the caller gave up is an orphan and gets no answer")
+  void replyAfterTimeout_isAnOrphan() throws Exception {
+    String rrn = "RRN000000303";
+    IsoMessage request = IsoMessages.authRequest(
+        "4111111111111111", "970000", 150000, "300003", rrn, "E001");
+
+    try (LogCapture logs = LogCapture.start()) {
+      assertThat(enhancedIsoClient.send(request, Duration.ofMillis(500)).getField(39).toString())
+          .isEqualTo("68");
+      assertThat(ISO_HOST.awaitMessage(
+          m -> m.getType() == 0x200 && rrn.equals(m.getField(37).toString()), Duration.ofSeconds(5)))
+          .isNotNull();
+      ISO_HOST.drain();
+
+      ISO_HOST.send(IsoMessages.callbackReply(request, "E001", "00"));
+
+      assertThat(ISO_HOST.noFrameContaining(rrn, Duration.ofSeconds(2))).isTrue();
+      await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertThat(logs.messages())
+          .anyMatch(message -> message.contains("completed [ORPHAN]")));
+    }
+  }
+
+  @Test
   @DisplayName("a reply on a selector in both lists completes its correlation once")
   void reply_completesCorrelationOnce() throws Exception {
     String rrn = "RRN000000301";
