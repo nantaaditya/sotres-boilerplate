@@ -42,9 +42,10 @@ Secondary responsibilities:
                             ▼
               ┌───────────────────────────┐
               │  Netty (jReactive-8583)   │
-              │  event loop               │
+              │  InboundDispatcher        │
+              │  + InboundClassifier      │
               └─────────────┬─────────────┘
-                            │ handoff (never block the event loop)
+                            │ classified once (never block here)
                             ▼
               ┌───────────────────────────┐
               │  Participants             │
@@ -120,7 +121,7 @@ When `RestSenderRetryListener` exhausts the retry budget for an outbound call, i
 
 ![](.diagram/sotres_outbound_callback.png)
 
-Covered end-to-end by `CallbackModeE2eTest` (asserts no second ISO message is written back to the switch for the correlated reply) and at the unit level by `IsoResponseSenderTest.SendResponseWithObservation`, `RequestContextHelperTest`, and `EnhancedIsoClientTest.PipelineWiring` (locks in the handler ordering).
+Covered end-to-end by `CallbackModeE2eTest` (asserts no second ISO message is written back to the switch for the correlated reply) and at the unit level by `IsoResponseSenderTest.SendResponseWithObservation`, `RequestContextHelperTest` and `InboundClassifierTest`. `InboundClassificationE2eTest` covers late, orphan and back-to-back replies.
 
 #### 3. Outbound RESPONSE mode
 
@@ -194,7 +195,9 @@ supports one instance per ISO server.
 
 An inbound transaction request without a numeric DE4, without a product indicator (`PI`) in DE48, or
 with a DE28 that is not `C` or `D` followed by eight digits, is answered with DE39 `30`. No ISO reply is sent when the downstream call times out, or when it
-returns a response code listed in `system_properties` (`response` / `silent_codes`).
+returns a response code listed in `system_properties` (`response` / `silent_codes`). A reply from the
+host whose selector is not in the list of the active registry type is logged and dropped: nothing is
+forwarded and nothing is written back.
 
 **`GET /internal-api/network/sign-on`**
 Initiates the ISO 8583 sign-on handshake with the upstream host.
