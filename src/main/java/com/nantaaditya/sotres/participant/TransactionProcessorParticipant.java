@@ -164,8 +164,7 @@ public class TransactionProcessorParticipant {
     }
   }
 
-  // Nothing is written back: the response to a response carries a request MTI (0210 would become
-  // the advice 0220). The code only marks the log and the observation.
+  // a response is never answered: the code only marks the log and the observation
   private void dropUnlistedReply(IsoMessage isoMessage, Observation observation, Span span) {
 
     IsoFields fields = IsoFields.of(isoMessage);
@@ -262,6 +261,10 @@ public class TransactionProcessorParticipant {
       Thread.currentThread().interrupt();
       senderProtocolStrategy.handleError(participantContext, exception);
     } catch (Exception exception) {
+      // a failure before there is a request context is not something a strategy records
+      if (participantContext.getRequestContext() == null) {
+        ObservationHelper.observeResponse(observation, null, exception);
+      }
       senderProtocolStrategy.handleError(participantContext, exception);
     } finally {
       if (acquired) {

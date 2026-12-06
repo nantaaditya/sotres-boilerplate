@@ -38,7 +38,9 @@ public class IsoResponseSender {
   public void sendResponseWithObservation(ParticipantContext context, String responseCode, Throwable throwable,
       Consumer<IsoMessage> responseConsumer) {
     RequestContext requestContext = context.getRequestContext();
-    if (requestContext != null && requestContext.isCallbackResponse()) {
+    // the message type alone decides for a reply: the request context may not have been built
+    if (IsoFieldHelper.isMTIResponse(context.getIsoMessage().getType())
+        || (requestContext != null && requestContext.isCallbackResponse())) {
       // this inbound message was already a reply to something we sent via EnhancedIsoClient
       // (CALLBACK mode) — there is no one on the switch side waiting for a reply-to-a-reply.
       log.debug(AppLogMessage.message("#Transaction - callback-mode response, skipping ISO reply"));

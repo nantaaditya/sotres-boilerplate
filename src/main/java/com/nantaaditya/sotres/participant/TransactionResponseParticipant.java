@@ -27,17 +27,13 @@ import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
 
 /**
- * Completes the {@link CorrelationRegistry} future for an inbound ISO response when the
- * client runs in {@link RegistryType#RESPONSE} mode (an application flow sent a request via
- * {@code EnhancedIsoClient.send(...)} and is blocked waiting for the matching response).
- *
- * <p>{@link TransactionProcessorParticipant} yields these messages via
- * {@code isResponseRegistryEnabled}, so exactly one participant acts on them.
+ * Records a reply in response mode, where an application flow sent a request via
+ * {@code EnhancedIsoClient.send(...)} and is blocked waiting for it. {@code InboundClassifier} has
+ * already completed the correlation; this class only observes and logs the reply.
  *
  * <p>{@code complete} runs on the ISO client's message thread, same as {@link TransactionProcessorParticipant}
  * — the same {@code ABORT} rejection-policy requirement applies here too. A rejection has no ISO
- * reply to send (this class only completes futures), so it just logs and stops the observation
- * rather than erroring.
+ * reply to send, so it records the loss and stops the observation.
  *
  * <p>Deliberately uses its own executor ({@link #ISO_TRANSACTION_EXECUTOR}), separate from
  * {@link TransactionProcessorParticipant}'s: a fast completion (just resolving a

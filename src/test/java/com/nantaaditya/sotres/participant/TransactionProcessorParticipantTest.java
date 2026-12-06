@@ -440,7 +440,8 @@ class TransactionProcessorParticipantTest {
       TestObservationRegistryAssert.assertThat(registry)
           .hasObservationWithNameEqualTo(ObservationConstant.ISO_MESSAGE.getName())
           .that()
-          .hasBeenStopped();
+          .hasBeenStopped()
+          .hasError();
     }
 
     @Test
