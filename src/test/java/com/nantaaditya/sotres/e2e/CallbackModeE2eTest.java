@@ -11,6 +11,7 @@ import com.nantaaditya.sotres.e2e.support.IsoMessages;
 import com.nantaaditya.sotres.helper.EnhancedIsoClient;
 import com.nantaaditya.sotres.model.constant.ConfigGroup;
 import com.nantaaditya.sotres.service.internal.SystemPropertiesService;
+import com.nantaaditya.sotres.support.LogCapture;
 import com.solab.iso8583.IsoMessage;
 import java.time.Duration;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -106,22 +107,18 @@ class CallbackModeE2eTest extends BaseIntegrationTest {
     assertThat(sentRequest).as("callback request reached the switch").isNotNull();
     ISO_HOST.drain();
 
-    // simulate the switch's correlated reply -- same DE3/DE7/DE11/DE37/DE48(PI) as the request,
-    // so CorrelationRegistry.complete() matches it and InboundClassifier classifies it
-    // SUCCESS before handing it to TransactionProcessorParticipant.
-    IsoMessage reply = IsoMessages.callbackReply(request, "E001", "00");
-    ISO_HOST.send(reply);
+    // the switch's correlated reply -- same DE3/DE7/DE11/DE37/DE48(PI) as the request. No handler
+    // is registered for its selector, so the participant takes its "no handler" branch, which must
+    // write nothing for a reply.
+    try (LogCapture logs = LogCapture.start()) {
+      ISO_HOST.send(IsoMessages.callbackReply(request, "E001", "00"));
 
-    // TransactionProcessorParticipant finds no AbstractTransactionHandler for selector
-    // "21.97-E001" and falls into its "no handler" branch, calling
-    // IsoResponseSender.sendResponseWithObservation -- which must now skip the write because
-    // RequestContext.callbackResponse is true for this message.
-    boolean noReplyWrittenBack = ISO_HOST.noMessage(
-        m -> rrn.equals(str(m, 37)), Duration.ofSeconds(3));
-
-    assertThat(noReplyWrittenBack)
-        .as("no second ISO reply written back for the callback-mode correlated response")
-        .isTrue();
+      assertThat(ISO_HOST.noFrameContaining(rrn, Duration.ofSeconds(3)))
+          .as("nothing is written back for the correlated reply")
+          .isTrue();
+      await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertThat(logs.messages())
+          .anyMatch(message -> message.contains("skipping unknown transaction handler 21.97-E001")));
+    }
   }
 
   @Test
@@ -131,11 +128,15 @@ class CallbackModeE2eTest extends BaseIntegrationTest {
     IsoMessage request = IsoMessages.authRequest(
         "4111111111111111", "970000", 150000, nextStan(), rrn, "E999");
 
-    ISO_HOST.send(IsoMessages.callbackReply(request, "E999", "00"));
+    try (LogCapture logs = LogCapture.start()) {
+      ISO_HOST.send(IsoMessages.callbackReply(request, "E999", "00"));
 
-    assertThat(ISO_HOST.noFrameContaining(rrn, Duration.ofSeconds(3)))
-        .as("nothing is written back for an unlisted reply")
-        .isTrue();
+      await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertThat(logs.messages())
+          .anyMatch(message -> message.contains("unregistered reply 21.97-E999")));
+      assertThat(ISO_HOST.noFrameContaining(rrn, Duration.ofSeconds(3)))
+          .as("nothing is written back for an unlisted reply")
+          .isTrue();
+    }
     assertThat(DOWNSTREAM.getAllServeEvents()).isEmpty();
   }
 

@@ -39,6 +39,8 @@ class ResponseModeE2eTest extends BaseIntegrationTest {
 
   static final FakeIsoHost ISO_HOST = new FakeIsoHost();
 
+  private String seededSelectors;
+
   @Autowired
   SystemPropertiesService systemPropertiesService;
   @Autowired
@@ -72,6 +74,9 @@ class ResponseModeE2eTest extends BaseIntegrationTest {
     await().atMost(Duration.ofSeconds(20)).until(ISO_HOST::isClientConnected);
     await().atMost(Duration.ofSeconds(10)).until(healthCheckHelper::isSignedOn);
     // the database is shared by every e2e class, so the row is put back afterwards
+    seededSelectors = jdbcTemplate.queryForObject(
+        "SELECT property_value FROM system_properties "
+            + "WHERE group_id = 'registry' AND property_id = 'response_selector'", String.class);
     jdbcTemplate.update(SET_RESPONSE_SELECTOR, REPLY_SELECTOR);
     for (ConfigGroup group : ConfigGroup.values()) {
       systemPropertiesService.reload(group);
@@ -81,7 +86,9 @@ class ResponseModeE2eTest extends BaseIntegrationTest {
 
   @AfterEach
   void restoreSeed() {
-    jdbcTemplate.update(SET_RESPONSE_SELECTOR, "");
+    if (seededSelectors != null) {
+      jdbcTemplate.update(SET_RESPONSE_SELECTOR, seededSelectors);
+    }
   }
 
   @Test

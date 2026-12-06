@@ -51,7 +51,7 @@ import org.springframework.test.context.DynamicPropertySource;
  */
 class InboundClassificationE2eTest extends BaseIntegrationTest {
 
-  private static final long IN_FLIGHT_MS = 1000;
+  private static final long IN_FLIGHT_MS = 3000;
   private static final String SET_PROPERTY =
       "UPDATE system_properties SET property_value = ? WHERE group_id = ? AND property_id = ?";
   private static final String GET_PROPERTY =
@@ -130,6 +130,10 @@ class InboundClassificationE2eTest extends BaseIntegrationTest {
 
   @AfterEach
   void restore() {
+    // nothing was captured or changed when ready() failed before reaching that point
+    if (logs == null) {
+      return;
+    }
     loggerContext.getConfiguration().getRootLogger().removeAppender(logs.getName());
     loggerContext.getConfiguration().getRootLogger().setLevel(previousLevel);
     loggerContext.updateLoggers();
@@ -200,8 +204,8 @@ class InboundClassificationE2eTest extends BaseIntegrationTest {
   }
 
   @Test
-  @DisplayName("completing a correlation and handling the reply log the same request id")
-  void callbackReply_logsOneRequestId() throws InterruptedException {
+  @DisplayName("completing a correlation and handling the reply share one trace and request id")
+  void callbackReply_isOneTrace() throws InterruptedException {
     String rrn = "RRN000000605";
     IsoMessage sent = sendOut(rrn);
 
@@ -210,8 +214,8 @@ class InboundClassificationE2eTest extends BaseIntegrationTest {
     await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> {
       JsonNode completed = logs.line("#ISO - completed correlation key", rrn);
       JsonNode received = logs.line("#Transaction - message with RRN " + rrn);
-      assertThat(completed.path("trace_id").asText("")).isNotBlank();
-      assertThat(received.path("trace_id").asText("")).isNotBlank();
+      assertThat(completed.path("trace_id").asText("")).isNotBlank()
+          .isEqualTo(received.path("trace_id").asText(""));
       assertThat(completed.path("request_id").asText("")).isEqualTo(rrn);
       assertThat(received.path("request_id").asText("")).isEqualTo(rrn);
     });
@@ -240,8 +244,12 @@ class InboundClassificationE2eTest extends BaseIntegrationTest {
         .hasSize(pairs)
         .allMatch(rrn -> rrn.startsWith("BSTQ"));
     assertThat(codes).as("answered by routing, not shed").containsExactly("92");
+    // an answer to a reply has a type the host cannot decode, so it is looked for in the raw bytes
+    assertThat(ISO_HOST.noFrameContaining("BSTR", Duration.ofSeconds(2))).as("no reply is answered").isTrue();
     await().atMost(Duration.ofSeconds(20)).untilAsserted(() ->
-        DOWNSTREAM.verify(pairs, postRequestedFor(urlEqualTo("/api/reply"))));
+        DOWNSTREAM.verify(pairs, postRequestedFor(urlEqualTo("/api/reply"))
+            .withRequestBody(matchingJsonPath("$.callbackResponse", equalTo("true")))
+            .withRequestBody(matchingJsonPath("$.orphanResponse", equalTo("true")))));
   }
 
   private void reloadConfiguration() {
