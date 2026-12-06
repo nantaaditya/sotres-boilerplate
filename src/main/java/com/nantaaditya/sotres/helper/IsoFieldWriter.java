@@ -36,21 +36,32 @@ public class IsoFieldWriter {
   }
 
   private IsoValue<?> toValue(int mti, int field, String value) {
+    FieldParseInfo definition = definitionFor(mti, field);
+    requireFits(field, value, definition);
+    return typed(field, value, definition);
+  }
+
+  private FieldParseInfo definitionFor(int mti, int field) {
     if (RESERVED.contains(field)) {
       throw new IllegalArgumentException("DE" + field + " is set by the approval code and the response code");
     }
-    FieldParseInfo definition = messageFactoryHelper.fieldDefinition(mti, field)
+    return messageFactoryHelper.fieldDefinition(mti, field)
         .orElseThrow(() -> new IllegalArgumentException(
             "DE" + field + " is not defined for message type " + String.format("%04x", mti)));
+  }
+
+  private static void requireFits(int field, String value, FieldParseInfo definition) {
     if (value == null) {
       throw new IllegalArgumentException("DE" + field + " has no value");
     }
-    IsoType type = definition.getType();
     int limit = maxLength(definition);
     if (value.length() > limit) {
       throw new IllegalArgumentException("DE" + field + " is longer than " + limit);
     }
+  }
 
+  private static IsoValue<?> typed(int field, String value, FieldParseInfo definition) {
+    IsoType type = definition.getType();
     return switch (type) {
       case ALPHA -> type.value(value, definition.getLength());
       case NUMERIC -> {
