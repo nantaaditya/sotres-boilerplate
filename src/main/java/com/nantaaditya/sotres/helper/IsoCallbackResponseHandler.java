@@ -51,7 +51,7 @@ public class IsoCallbackResponseHandler
       // match is response callback — deliver to the waiting future and classify
       // the selector list is read per message, not snapshotted: this handler is built on connect,
       // before the config cache is warm, and a snapshot would also ignore later reloads
-      IsoCategory isoCategory = isCallbackReply(selector)
+      IsoCategory isoCategory = isCallbackReply(msg, selector)
           ? correlationRegistry.complete(msg)
           : IsoCategory.EXTERNAL_REQUEST;
 
@@ -65,10 +65,11 @@ public class IsoCallbackResponseHandler
     }
   }
 
-  // in response mode the callback list is not read: TransactionResponseParticipant completes the
-  // correlation there, and completing it here as well would report the second attempt as an orphan
-  private boolean isCallbackReply(String selector) {
-    if (RegistryType.CALLBACK != registryType) {
+  // only a response MTI can be a reply. In response mode the callback list is not read:
+  // TransactionResponseParticipant completes the correlation there, and completing it here as well
+  // would report the second attempt as an orphan
+  private boolean isCallbackReply(IsoMessage msg, String selector) {
+    if (RegistryType.CALLBACK != registryType || !IsoFieldHelper.isMTIResponse(msg.getType())) {
       return false;
     }
     List<String> selectors = ConfigGroup.getList(systemPropertiesService, ConfigGroup.REGISTRY_CALLBACK_SELECTOR);

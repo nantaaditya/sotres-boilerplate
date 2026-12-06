@@ -85,6 +85,23 @@ class ResponseModeE2eTest extends BaseIntegrationTest {
   }
 
   @Test
+  @DisplayName("a request whose selector is listed is still answered")
+  void listedRequest_isAnswered() throws Exception {
+    // no handler is registered for this selector, so the answer comes from routing alone
+    jdbcTemplate.update(SET_RESPONSE_SELECTOR, "20.97-E999");
+    systemPropertiesService.reload(ConfigGroup.REGISTRY_RESPONSE_SELECTOR);
+    String rrn = "RRN000000302";
+
+    ISO_HOST.send(IsoMessages.authRequest(
+        "4111111111111111", "970000", 150000, "300002", rrn, "E999"));
+
+    IsoMessage answer = ISO_HOST.awaitMessage(
+        m -> m.getType() == 0x210 && rrn.equals(m.getField(37).toString()), Duration.ofSeconds(5));
+    assertThat(answer).as("the switch gets an answer to its request").isNotNull();
+    assertThat(answer.getField(39).toString()).isEqualTo("92");
+  }
+
+  @Test
   @DisplayName("a reply on a selector in both lists completes its correlation once")
   void reply_completesCorrelationOnce() throws Exception {
     String rrn = "RRN000000301";

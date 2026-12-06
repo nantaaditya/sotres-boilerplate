@@ -38,6 +38,8 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -193,8 +195,22 @@ class TransactionResponseParticipantTest {
     @Test
     @DisplayName("returns false when registry=RESPONSE but selector is not eligible")
     void applies_responseRegistryButUnlistedSelector_returnsFalse() {
-      when(msg.getType()).thenReturn(512); // 0x0200 → selector "20.00-QR", not in list
+      when(msg.getType()).thenReturn(0x110); // selector "11.00-QR", not in list
       when(clientProperties.getRegistryType()).thenReturn(RegistryType.RESPONSE);
+
+      assertThat(participant.applies(msg)).isFalse();
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0x200, 0x420})
+    @DisplayName("returns false for a request MTI even when its selector is listed")
+    void applies_requestWithListedSelector_returnsFalse(int mti) {
+      when(msg.getType()).thenReturn(mti);
+      lenient().when(clientProperties.getRegistryType()).thenReturn(RegistryType.RESPONSE);
+      lenient().when(systemPropertiesService.getProperty(
+              ConfigGroup.REGISTRY_RESPONSE_SELECTOR,
+              ConfigGroup.REGISTRY_RESPONSE_SELECTOR.getPropertyId()))
+          .thenReturn("20.00-QR,42.00-QR");
 
       assertThat(participant.applies(msg)).isFalse();
     }

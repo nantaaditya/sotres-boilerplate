@@ -141,6 +141,22 @@ class IsoCallbackResponseHandlerTest {
     verify(ctx).fireChannelRead(msg);
   }
 
+  @Test
+  @DisplayName("channelRead0 — a request MTI is never a callback reply, listed or not")
+  @SuppressWarnings("unchecked")
+  void channelRead0_listedRequest_isAnExternalRequest() {
+    setupNonMatchingMessage();
+    lenient().when(systemPropertiesService.getProperty(
+        ConfigGroup.REGISTRY_CALLBACK_SELECTOR,
+        ConfigGroup.REGISTRY_CALLBACK_SELECTOR.getPropertyId()))
+        .thenReturn("20.00-QR");
+
+    handler.channelRead0(ctx, msg);
+
+    verify(correlationRegistry, never()).complete(any());
+    verify(attr).set(IsoCategory.EXTERNAL_REQUEST);
+  }
+
   @Nested
   @DisplayName("channelRead0 — selector in registryCallbackSelectors")
   class SelectorMatchedPath {

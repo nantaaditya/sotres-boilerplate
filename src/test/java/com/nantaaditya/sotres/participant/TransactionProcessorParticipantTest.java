@@ -295,6 +295,29 @@ class TransactionProcessorParticipantTest {
   }
 
   @Nested
+  @DisplayName("onMessage — request on a listed registry selector")
+  class RequestOnRegistrySelector {
+
+    @Test
+    @DisplayName("is processed as a request, not left for the response participant")
+    @SuppressWarnings("unchecked")
+    void request_isNotTakenForAReply() {
+      when(msg.getType()).thenReturn(0x200);
+      lenient().when(clientProperties.getRegistryType()).thenReturn(RegistryType.RESPONSE);
+      lenient().when(systemPropertiesService.getProperty(
+              ConfigGroup.REGISTRY_RESPONSE_SELECTOR,
+              ConfigGroup.REGISTRY_RESPONSE_SELECTOR.getPropertyId()))
+          .thenReturn("20.00-QR");
+
+      boolean result = participant.onMessage(ctx, msg);
+
+      assertThat(result).isFalse();
+      verify(isoResponseSender)
+          .sendResponseWithObservation(any(ParticipantContext.class), eq("92"), isNull());
+    }
+  }
+
+  @Nested
   @DisplayName("onMessage — not signed on")
   class NotSignedOn {
 

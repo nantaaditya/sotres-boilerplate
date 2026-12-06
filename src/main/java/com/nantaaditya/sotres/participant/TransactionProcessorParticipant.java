@@ -159,7 +159,7 @@ public class TransactionProcessorParticipant
       // TransactionResponseParticipant starts its own, independent observation for it, so this
       // one (started at the top of this method) must be stopped here or it leaks — an unstopped
       // Observation never fires onStop and its Span is never reported.
-      if (isResponseRegistryEnabled(requestContext)) {
+      if (IsoFieldHelper.isMTIResponse(isoMessage.getType()) && isResponseRegistryEnabled(requestContext)) {
         observation.stop();
         span.end();
         return true;

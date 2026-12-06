@@ -2,6 +2,7 @@ package com.nantaaditya.sotres.participant;
 
 import com.github.kpavlov.jreactive8583.IsoMessageListener;
 import com.nantaaditya.sotres.helper.CorrelationRegistry;
+import com.nantaaditya.sotres.helper.IsoFieldHelper;
 import com.nantaaditya.sotres.helper.IsoFields;
 import com.nantaaditya.sotres.helper.IsoMessageLoggerHelper;
 import com.nantaaditya.sotres.helper.IsoObservationContext;
@@ -94,7 +95,9 @@ public class TransactionResponseParticipant
    */
   @Override
   public boolean applies(@NotNull IsoMessage isoMessage) {
-    return !MTIS.contains(isoMessage.getType()) && isResponseRegistryEnabled(isoMessage);
+    return !MTIS.contains(isoMessage.getType())
+        && IsoFieldHelper.isMTIResponse(isoMessage.getType())
+        && isResponseRegistryEnabled(isoMessage);
   }
 
   @Override
