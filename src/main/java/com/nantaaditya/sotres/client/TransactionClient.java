@@ -1,7 +1,9 @@
 package com.nantaaditya.sotres.client;
 
+import com.google.gson.Gson;
 import com.nantaaditya.sotres.helper.DateTimeHelper;
 import com.nantaaditya.sotres.helper.JsltTransformationHelper;
+import com.nantaaditya.sotres.helper.MaskingHelper;
 import com.nantaaditya.sotres.helper.ObservationHelper;
 import com.nantaaditya.sotres.helper.RestSender;
 import com.nantaaditya.sotres.helper.RetryTemplateHelper;
@@ -15,6 +17,7 @@ import com.nantaaditya.sotres.model.dto.RequestContext;
 import com.nantaaditya.sotres.model.dto.ResponseContext;
 import com.nantaaditya.sotres.model.logger.AppLogMessage;
 import com.nantaaditya.sotres.properties.ClientProperties;
+import com.nantaaditya.sotres.properties.LogProperties;
 import com.nantaaditya.sotres.properties.embedded.ClientConfiguration;
 import com.nantaaditya.sotres.service.internal.SystemPropertiesService;
 import io.micrometer.observation.Observation;
@@ -44,6 +47,8 @@ public class TransactionClient extends BaseClient {
   private final ClientConfiguration clientConfiguration;
   private final RestSender restSender;
   private final ObservationRegistry observationRegistry;
+  private final Gson gson;
+  private final LogProperties logProperties;
 
   @Value("${spring.application.name}")
   private String applicationName;
@@ -60,7 +65,9 @@ public class TransactionClient extends BaseClient {
       Logbook logbook,
       ClientProperties clientProperties,
       RetryTemplateHelper retryTemplateHelper,
-      ObservationRegistry observationRegistry
+      ObservationRegistry observationRegistry,
+      Gson gson,
+      LogProperties logProperties
   ) {
 
     this.systemPropertiesService = systemPropertiesService;
@@ -76,6 +83,8 @@ public class TransactionClient extends BaseClient {
         retryTemplateHelper.getRetryConfiguration(CLIENT_NAME)
     );
     this.observationRegistry = observationRegistry;
+    this.gson = gson;
+    this.logProperties = logProperties;
 
     log.info(AppLogMessage.message(
         "#Client - create transaction client with configuration: hostname {}, connect time out {}ms, read time out {}ms",
@@ -101,7 +110,7 @@ public class TransactionClient extends BaseClient {
           requestContext
       );
 
-      ObservationHelper.publishEvent(observation, REQUEST, toJson(transformedRequestBody));
+      ObservationHelper.publishEvent(observation, REQUEST, maskedJson(transformedRequestBody));
 
       JsonNode rawResponse = restSender.executeWithRetry(
           HttpMethod.POST,
@@ -112,7 +121,7 @@ public class TransactionClient extends BaseClient {
           CLIENT_NAME
       )
           .getBody();
-      ObservationHelper.publishEvent(observation, RESPONSE, toJson(rawResponse));
+      ObservationHelper.publishEvent(observation, RESPONSE, maskedJson(rawResponse));
 
       JsonNode normalized = jsltTransformationHelper.transform(
           TemplateGroup.CLIENT_SPEC_RESPONSE,
@@ -156,6 +165,11 @@ public class TransactionClient extends BaseClient {
       log.error(AppLogMessage.message("#Transaction - failed to convert json node to string").error(e));
       return null;
     }
+  }
+
+  // events reach logs and trace backends, so they never carry the PAN in clear
+  private String maskedJson(JsonNode jsonNode) {
+    return MaskingHelper.maskingJson(gson, logProperties.getSensitiveFields(), toJson(jsonNode));
   }
 
   private String getPath(RequestContext requestContext) {

@@ -18,7 +18,7 @@ import org.springframework.util.StringUtils;
 public class MaskingHelper {
 
   public static final String MASKED_CHAR = "*";
-  private static final Set<String> CARD_NO_KEYS = Set.of("cardNo", "2");
+  private static final Set<String> CARD_NO_KEYS = Set.of("cardNo", "cpan", "2");
   private static final Pattern PAN_LIKE_DIGIT_RUN = Pattern.compile("\\b\\d{13,19}\\b");
 
   private MaskingHelper() {}
@@ -49,8 +49,6 @@ public class MaskingHelper {
   }
 
   public static String maskingCardNo(String cardNo) {
-    if (!StringUtils.hasText(cardNo) || cardNo.length() < 16) return cardNo;
-
     return masking(cardNo, 6, 4);
   }
 

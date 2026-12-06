@@ -118,9 +118,15 @@ class MaskingHelperTest {
     }
 
     @Test
-    @DisplayName("returns card unchanged when length is less than 16")
-    void maskingCardNo_shortCard_returnsUnchanged() {
-      assertThat(MaskingHelper.maskingCardNo("123456789012345")).isEqualTo("123456789012345");
+    @DisplayName("masks a 15-digit card too")
+    void maskingCardNo_fifteenDigitCard_isMasked() {
+      assertThat(MaskingHelper.maskingCardNo("378282246310005")).isEqualTo("378282*****0005");
+    }
+
+    @Test
+    @DisplayName("leaves a value of ten characters or fewer alone")
+    void maskingCardNo_tooShortToMask_returnsUnchanged() {
+      assertThat(MaskingHelper.maskingCardNo("1234567890")).isEqualTo("1234567890");
     }
 
     @Test

@@ -21,6 +21,9 @@ public class IsoMessageLoggerHelper {
   public static final String INCOMING_ISO = "incoming";
   public static final String OUTGOING_ISO = "outgoing";
 
+  // track 2, track 1, PIN block and EMV data are never logged, whatever mask_fields says
+  private static final Set<Integer> ALWAYS_MASKED = Set.of(35, 45, 52, 55);
+
   private final SystemPropertiesService systemPropertiesService;
 
   public IsoMessageLoggerHelper(SystemPropertiesService systemPropertiesService) {
@@ -36,12 +39,12 @@ public class IsoMessageLoggerHelper {
     String mti = String.format("%04x", message.getType());
 
     try {
+      Set<Integer> configured = getMaskedFields();
       Map<String, String> dataElements = new LinkedHashMap<>();
       for (int i = 2; i <= 127; i++) {
         if (message.hasField(i)) {
           IsoValue<?> field = message.getField(i);
-          String value = field.toString();
-          dataElements.put(String.valueOf(i), getMaskedFields().contains(i) ? maskingValue(value, i) : value);
+          dataElements.put(String.valueOf(i), masked(field.toString(), i, configured));
         }
       }
 
@@ -52,11 +55,14 @@ public class IsoMessageLoggerHelper {
     }
   }
 
-  private static String maskingValue(String value, int field) {
-    if (field == 2) {
-      return MaskingHelper.masking(value, 6, 4);
+  private static String masked(String value, int field, Set<Integer> configured) {
+    if (ALWAYS_MASKED.contains(field)) {
+      return MaskingHelper.MASKED_CHAR.repeat(value.length());
     }
-    return MaskingHelper.masking(value);
+    if (!configured.contains(field)) {
+      return value;
+    }
+    return field == 2 ? MaskingHelper.masking(value, 6, 4) : MaskingHelper.masking(value);
   }
 
   @NotNull
