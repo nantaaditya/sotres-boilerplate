@@ -7,13 +7,12 @@ import com.nantaaditya.sotres.model.constant.TemplateGroup;
 import com.nantaaditya.sotres.model.logger.AppLogMessage;
 import com.nantaaditya.sotres.repository.SystemPropertiesRepository;
 import com.nantaaditya.sotres.service.internal.SystemPropertiesService;
+import jakarta.annotation.PostConstruct;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.log4j.Log4j2;
-import org.springframework.boot.context.event.ApplicationReadyEvent;
-import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 
 @Log4j2
@@ -28,10 +27,11 @@ public class SystemPropertiesServiceImpl implements SystemPropertiesService {
   private final Map<ConfigGroup, Map<String, String>> propertyCollectionMap = new ConcurrentHashMap<>();
 
   /**
-   * Warm the in-memory routing cache once the context is up — never from the constructor, so a
-   * slow or unavailable database does not block bean creation / application start.
+   * Fills the in-memory routing cache while the context is built, so that it is there before the ISO
+   * client, which depends on this service, can connect and receive anything. A failure to load stays
+   * a log entry and the application starts without the configuration.
    */
-  @EventListener(ApplicationReadyEvent.class)
+  @PostConstruct
   public void onStart() {
     try {
       systemPropertiesRepository.findAll().forEach(this::loadSystemProperties);

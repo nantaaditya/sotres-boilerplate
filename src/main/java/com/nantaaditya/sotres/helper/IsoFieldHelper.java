@@ -12,7 +12,14 @@ public class IsoFieldHelper {
 
   private static final int APPROVAL_CODE_LENGTH = 6;
 
+  public static final int NETWORK_REQUEST_MTI = 0x800;
+  public static final int NETWORK_RESPONSE_MTI = 0x810;
+
   private IsoFieldHelper() { }
+
+  public static boolean isNetworkMTI(int type) {
+    return type == NETWORK_REQUEST_MTI || type == NETWORK_RESPONSE_MTI;
+  }
 
   public static String getMTI(int type) {
     try {

@@ -38,16 +38,17 @@ transformed by JSLT, POSTed to a REST backend, and the REST reply is converted b
 ```
  Switch / Acquirer                                 sotres                                      REST backend
  ─────────────────                  ─────────────────────────────────────────────           ────────────
-                                    Netty event loop (NEVER block here)
-   0x0200 request ───────────────►  IsoCallbackResponseHandler   classify: reply to us? or new request?
-                                    └► TransactionProcessorParticipant.onMessage
-                                         • build RequestContext, compute selector
+                                    ISO client message thread (NEVER block here)
+   0x0200 request ───────────────►  InboundDispatcher → InboundClassifier   what is this message?
+                                    └► TransactionProcessorParticipant.process
                                          • start Observation `iso.message` + span
+                                         • reply that no selector list claims → log, stop here
                                          • not signed on → DE39 91, stop here
                                          • request without numeric DE4 or DE48 PI, or with an unreadable DE28 → DE39 30, stop here
                                          • hand off ─────────────┐
                                     ─────────────────────────────┼────────────────────
                                     virtual thread (isoTransactionAsyncTaskExecutor)
+                                         • build RequestContext, compute selector
                                          • find AbstractTransactionHandler by selector
                                          • bulkhead.tryAcquire (shed → DE39 96)
                                          • handler.validate → handler.process
@@ -64,7 +65,7 @@ Key classes and where they sit:
 | Concern | Class | Package |
 |---|---|---|
 | Socket + pipeline wiring | `CoreConfiguration`, `EnhancedIsoClient` | `configuration`, `helper` |
-| Inbound classification (reply vs. new request) | `IsoCallbackResponseHandler` | `helper` |
+| Inbound classification (reply vs. new request) | `InboundDispatcher`, `InboundClassifier` | `participant`, `helper` |
 | Business message entry | `TransactionProcessorParticipant` | `participant` |
 | Echo / sign-on / sign-off | `NetworkProcessorParticipant`, `NetworkService` | `participant`, `service` |
 | Reply completion (response mode) | `TransactionResponseParticipant`, `CorrelationRegistry` | `participant`, `helper` |
@@ -131,7 +132,7 @@ and what changes if you change it.**
 | `connection.host` / `port` | `127.0.0.1` / `13001` | `CoreConfiguration.client()` | The switch to dial. `client()` makes the first attempt **during bean creation**, but the app starts even if it fails: `/actuator/health` reports `DOWN` (503) and the connection is retried every `network.reconnect-interval`. `ConnectionMonitor` logs every attempt (`#Channel - connection attempt N to … failed`). A wrong host or port therefore does not stop startup, so watch health. |
 | `connection.worker-thread-count` | `100` | `ClientConfiguration.workerThreadsCount` | Netty worker threads. These only read/decode and hand off — do not size by business concurrency (that is the async executor + bulkhead). |
 | `connection.forwarding-institution-id` | `625` | **nothing** | Bound into the record but not referenced anywhere in `src/main` today. Changing it has no effect until you use it (e.g. when building outbound DE33). |
-| `network.reconnect-interval` | `60000` ms | `ClientConfiguration.reconnectInterval` | How often Netty retries a failed first attempt or a dropped connection. **Each reconnect rebuilds the pipeline and a new `IsoCallbackResponseHandler`**. |
+| `network.reconnect-interval` | `60000` ms | `ClientConfiguration.reconnectInterval` | How often Netty retries a failed first attempt or a dropped connection. Each reconnect rebuilds the pipeline. |
 | `network.auto-sign-on-enabled` | `true` | `SignOnManager` | Sends an 0800 sign-on after every established connection, including reconnects. With it disabled, every transaction is rejected until someone signs on. |
 | `network.sign-on-retry-interval` | `15000` ms | `SignOnManager` | Resends the sign-on until it is approved. A reply counts only if its DE11 matches one of the last 20 unanswered attempts; after an approval the replies to the other attempts are ignored. A sign-off from the API or the host stops this, keeps the TCP connection, and holds across reconnects until a sign-on from either side. It is kept in memory only, per instance. While not signed on, inbound transaction requests get DE39 `91` and `EnhancedIsoClient.send`/`sendWithCallback` throw; responses and `08xx` messages still pass. |
 | `network.echo-max-failure` | `3` | `SignOnManager` | Every echo waits `network.time-out` for its reply. After this many unanswered or declined echoes in a row the application counts itself as not signed on and repeats the sign-on until approved, also when auto sign-on is disabled. Needs `scheduled-echo-enabled` (or the echo API) to detect anything. |
@@ -175,7 +176,7 @@ you want retry, and create a class extending `BaseClient` that calls `createRest
 | Entry | Bean | Used by | Notes |
 |---|---|---|---|
 | `default` | `defaultAsyncTaskExecutor` | `@Async("defaultAsyncTaskExecutor")` (dead-letter retry/remove, event-log save) | `CALLER_RUNS` is acceptable here — losing an audit write is worse than a slow caller. |
-| `isoTransaction` | `isoTransactionAsyncTaskExecutor` | `TransactionProcessorParticipant` | Receives work **directly from the Netty event loop.** `rejection-policy` **must stay `ABORT`**. `CALLER_RUNS` would run a full transaction (JSLT + JDBC + REST) *on the event loop* once the pool saturates and stall every ISO connection. A rejection is handled as a normal shed (DE39 `96`). |
+| `isoTransaction` | `isoTransactionAsyncTaskExecutor` | `TransactionProcessorParticipant` | Receives work **directly from the ISO client's message thread.** `rejection-policy` **must stay `ABORT`**. `CALLER_RUNS` would run a full transaction (JSLT + JDBC + REST) *on that thread* once the pool saturates and stall every ISO connection. A rejection is handled as a normal shed (DE39 `96`). |
 | `isoTransactionResponse` | `isoTransactionResponseAsyncTaskExecutor` | `TransactionResponseParticipant` | Deliberately separate so a fast "complete this future" never queues behind a slow transaction. Also `ABORT`. |
 
 `virtual-thread-enabled: true` makes the executor spawn virtual threads; in that case `core-pool-size`/`max-pool-size`
@@ -345,8 +346,8 @@ parsers: `getList` (comma-separated) and `getMap` (`key:value,key:value`).
 | `PATH_MAPPING` | `endpoint_path` / `mapping` | `<selector>:<path>,…` | `TransactionClient.getPath` | every request — hot-reloadable |
 | `RESPONSE_MAPPING` | `response` / `incoming_outgoing_mapping` | `<downstreamCode>:<isoDE39>,…` | `RestProtocolStrategy.mappingResponseCode` | every response — hot-reloadable |
 | `SILENT_RESPONSE_CODE` | `response` / `silent_codes` | `68,Q1` (downstream codes, as received) | `RestProtocolStrategy.handleResponse` | every response — hot-reloadable via either `response` group |
-| `REGISTRY_CALLBACK_SELECTOR` | `registry` / `callback_selector` | `sel1,sel2,…` | `IsoCallbackResponseHandler` | every inbound message — hot-reloadable |
-| `REGISTRY_RESPONSE_SELECTOR` | `registry` / `response_selector` | `sel1,sel2,…` | both participants | every inbound message — hot-reloadable |
+| `REGISTRY_CALLBACK_SELECTOR` | `registry` / `callback_selector` | `sel1,sel2,…` | `InboundClassifier` (`CALLBACK` mode) | every reply — hot-reloadable |
+| `REGISTRY_RESPONSE_SELECTOR` | `registry` / `response_selector` | `sel1,sel2,…` | `InboundClassifier` (`RESPONSE` mode) | every reply — hot-reloadable |
 | `ACQUIRERS` | `acquirers` / `acquirers` | free-form | **nothing in `src/main`** | extension point only |
 
 The seed data is `src/main/resources/dml.sql`. Its `mti/incoming` and `mti/outgoing` rows have **no `ConfigGroup`** and are not read
@@ -578,8 +579,8 @@ Gauges `correlation.inflight` and `correlation.registered` are exported; alert o
 | | `CALLBACK` (default) | `RESPONSE` |
 |---|---|---|
 | Caller API | `enhancedIsoClient.sendWithCallback(IsoMessage)` — returns when the write completes | `enhancedIsoClient.send(IsoMessage, Duration)` — **blocks the virtual thread** until reply/timeout |
-| Who completes the correlation | `IsoCallbackResponseHandler` (Netty pipeline, right after the decoder) for selectors in `registry/callback_selector` | `TransactionResponseParticipant` for selectors in `registry/response_selector` |
-| What happens to the reply | classified (`SUCCESS`/`LATE_RESPONSE`/`ORPHAN`) then **flows through the normal pipeline**: your `AbstractTransactionHandler` for the *reply's* selector runs and forwards it downstream | the participant only resolves the future; `TransactionProcessorParticipant` deliberately skips it (`isResponseRegistryEnabled`) |
+| Who completes the correlation | `InboundClassifier`, for reply selectors in `registry/callback_selector` | `InboundClassifier`, for reply selectors in `registry/response_selector` |
+| What happens to the reply | classified (`SUCCESS`/`LATE_RESPONSE`/`ORPHAN`), then your `AbstractTransactionHandler` for the *reply's* selector runs and forwards it downstream | the caller's future is resolved; `TransactionResponseParticipant` only records the reply |
 | ISO reply back to the switch | **suppressed** (`RequestContext.callbackResponse`) — nobody is waiting for a reply-to-a-reply | n/a |
 | Timeout result | no caller to tell; the entry lapses → `LATE_RESPONSE`/`ORPHAN` | `send` returns a synthetic response with DE39 `68` (`SUSPEND_TRANSACTION`) on timeout, `96` on other errors |
 
@@ -589,13 +590,17 @@ Gauges `correlation.inflight` and `correlation.registered` are exported; alert o
 client.registry-type: ${CLIENT_REGISTRY_TYPE:CALLBACK}      # or RESPONSE
 ```
 ```sql
--- selectors are the *reply* selectors (response MTI → 21, 11, …). Keep the two lists DISJOINT.
+-- selectors are the *reply* selectors (response MTI → 21, 11, …)
 UPDATE system_properties SET property_value = '21.26-E001,21.26-E002'  WHERE group_id='registry' AND property_id='callback_selector';
 UPDATE system_properties SET property_value = '21.36-E001'             WHERE group_id='registry' AND property_id='response_selector';
 ```
-> The shipped `dml.sql` seeds the **same** list into both rows. Because only one `registry-type` is active at a time that is workable,
-> but it contradicts the "keep disjoint" rule in the code comments (a selector in both lists is completed twice, and the second pass logs a
-> misleading `ORPHAN`). Trim whichever list you are not using.
+Rules the classification follows:
+
+- Only a **response MTI** can be a reply. A request is processed as a request even when its selector is in a list.
+- Only the list of the **active** registry type is read; the other one is ignored. The shipped `dml.sql` seeds both rows alike, which is harmless.
+- A reply whose selector is **not in the active list** is logged at `ERROR` and observed with `92`. It reaches no handler, and **nothing is written
+  back**: a response is never answered. Check the lists before deploying — a reply you forget to list stops there.
+- Network messages (`0800`/`0810`) never take part.
 
 The selector lists are read per inbound message, so `PUT /configurations/_reload?group=REGISTRY_CALLBACK_SELECTOR` (or `…RESPONSE_SELECTOR`) takes effect immediately. `client.registry-type` itself is still read once at startup.
 
@@ -724,7 +729,7 @@ reverse) or an explicit decline is the right contract, and keep it consistent wi
 
 ### 9.2 Rules
 
-- **Blocking is fine here** (JDBC, REST, JSLT) — you are on a virtual thread. **Never** add work to `onMessage`-level code; that is the Netty event loop.
+- **Blocking is fine here** (JDBC, REST, JSLT) — you are on a virtual thread. **Never** add blocking work to the dispatcher, the classifier or the part of a participant that runs before the hand off.
 - Handlers are **singletons shared across threads** — no per-request state in fields.
 - In `CALLBACK` mode your handler is also invoked for the *reply* selector; check `ctx.getRequestContext().isCallbackResponse()` /
   `isLateResponse()` / `isOrphanResponse()` to treat those differently.
@@ -806,7 +811,7 @@ public class SoapProtocolStrategy implements SenderProtocolStrategy {
       isoResponseSender.sendResponseWithObservation(ctx, IsoResponseCode.SYSTEM_MALFUNCTION.getCode(), e);
       return;
     }
-    log.error(AppLogMessage.message("#Transaction - no ISO reply for RRN {}", ctx.getRequestContext().getRrn()).error(t));
+    log.error(AppLogMessage.message("#Transaction - no ISO reply for RRN {}", IsoFields.of(ctx.getIsoMessage()).rrn()).error(t));
   }
 }
 ```
@@ -1023,15 +1028,12 @@ finally { obs.stop(); }
 
 Ordered roughly by how likely they are to cost you a day.
 
-1. **Never snapshot `ConfigGroup` values in a constructor.** `SystemPropertiesServiceImpl.onStart()` fills the cache on `ApplicationReadyEvent`, but `client()` connects (building the
-   Netty pipeline) and the participants are constructed *during* context refresh — earlier. The registry selector lists used to be captured at those points, so on a cold start they were
-   empty and registry-mode routing silently didn't match until a reconnect (`IsoCallbackResponseHandlerTest.LateConfigPath` reproduces it). They are now read per message. Do the same in
-   any new component: call `ConfigGroup.getList/getMap` at use time.
-   `CallbackModeE2eTest` still forces a reconnect in its `@BeforeEach`; that workaround is no longer required.
+1. **Never snapshot `ConfigGroup` values in a constructor.** Values change on reload, so call `ConfigGroup.getList/getMap` at use time. The cache is filled while
+   the context is built (`SystemPropertiesServiceImpl.onStart`), before the ISO client connects.
 2. **No handler → DE39 `92` for everything.** And no processor → `_retry` logs "no retry processor handler found" and does nothing.
 3. **Silence is a valid response.** Timeouts and unexpected exceptions send *no* ISO reply by design ([§10](#10-extending-senderprotocolstrategy)). Make sure your acquirer's reversal flow exists before relying on it.
 4. **`max-attempt: 1` is deliberate.** Raising it turns on retries of timeouts too (`ResourceAccessException`), and creates dead letters. Don't, unless the backend is idempotent on `x-request-id`.
-5. **The Netty event loop must never block.** `onMessage` bodies in participants only classify, start observations, and hand off. `isoTransaction` / `isoTransactionResponse` executors must stay `ABORT`.
+5. **The ISO client's threads must never block.** Classification and the first part of each participant only decide, start observations, and hand off. `isoTransaction` / `isoTransactionResponse` executors must stay `ABORT`.
 6. **Shedding order under load:** executor rejection → DE39 `96` (immediate); bulkhead wait up to `flight-queue-time-out` → DE39 `96`. If you see `96` bursts, check `correlation.inflight` and the executor/bulkhead sizing before blaming the backend.
 7. **Timeout budget:** `client-connect-time-out + client-read-time-out` (×attempts + backoff) < `flight-queue-time-out` < `message-queue-time-out`, and all < the acquirer's own timeout.
 8. **`config reload` ≠ restart.** Hot-reloadable: path, response mapping, currency fractions, mask fields, JSLT templates. Also hot-reloadable: the registry selector lists. Not hot-reloadable: `client.registry-type`, `outgoing-protocol`, the packager, and every `application.yml` value.
@@ -1049,8 +1051,8 @@ Ordered roughly by how likely they are to cost you a day.
 - PMD gate: `verify` fails on any violation of `config/pmd/ruleset-gate.xml`. The wider report, which never fails the
   build: `mvn compile pmd:pmd -Dpmd.ruleset=config/pmd/ruleset-report.xml`.
 - Fast loop: `mvn -o -q test-compile`.
-- E2E harness: `src/test/.../e2e/support/` (`FakeIsoHost` simulates the switch, WireMock simulates the backend, `E2eTestConfig` registers a pass-through handler, `init.sql` /
-  `callback-mode-init.sql` seed `system_properties`). Copy `IsoToRestE2eTest` for a happy-path test and `RestSenderRetryDeadLetterE2eTest` for dead letters.
+- E2E harness: `src/test/.../e2e/support/` (`FakeIsoHost` simulates the switch, WireMock simulates the backend, `E2eTestConfig` registers a pass-through handler, `init.sql`
+  seeds `system_properties`). Copy `IsoToRestE2eTest` for a happy-path test and `RestSenderRetryDeadLetterE2eTest` for dead letters.
 
 ### Where to change what (cheat sheet)
 
@@ -1106,7 +1108,7 @@ Full request/response bodies: [`API_REFERENCE.md`](API_REFERENCE.md).
 
 ```
 configuration/   Spring wiring (CoreConfiguration, AsyncTask, Bulkhead, RetryTemplate, Observation, Packager…)
-participant/     Netty-facing listeners (Transaction, TransactionResponse, Network)
+participant/     InboundDispatcher (the only ISO listener) and the Transaction, TransactionResponse, Network participants
 strategy/        YOUR extension points: transaction/ (handlers), outgoing/ (protocols)
 client/          outbound REST (BaseClient, TransactionClient)
 helper/          IsoFields, RequestContextHelper, IsoFieldHelper (MTI, DE38), CorrelationRegistry, EnhancedIsoClient, JsltTransformationHelper, RestSender, …

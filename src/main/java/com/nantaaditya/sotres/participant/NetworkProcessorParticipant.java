@@ -1,7 +1,7 @@
 package com.nantaaditya.sotres.participant;
 
-import com.github.kpavlov.jreactive8583.IsoMessageListener;
 import com.nantaaditya.sotres.helper.EchoTracker;
+import com.nantaaditya.sotres.helper.IsoFieldHelper;
 import com.nantaaditya.sotres.helper.IsoFields;
 import com.nantaaditya.sotres.helper.IsoMessageLoggerHelper;
 import com.nantaaditya.sotres.helper.IsoResponseSender;
@@ -11,7 +11,6 @@ import com.nantaaditya.sotres.model.constant.NetworkInformationCode;
 import com.nantaaditya.sotres.model.logger.AppLogMessage;
 import com.solab.iso8583.IsoMessage;
 import io.netty.channel.ChannelHandlerContext;
-import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.log4j.Log4j2;
 import org.apache.commons.lang3.StringUtils;
@@ -21,24 +20,15 @@ import org.springframework.stereotype.Component;
 @Log4j2
 @Component
 @RequiredArgsConstructor
-public class NetworkProcessorParticipant implements IsoMessageListener<IsoMessage> {
+public class NetworkProcessorParticipant {
 
   private final SignOnManager signOnManager;
   private final EchoTracker echoTracker;
   private final IsoMessageLoggerHelper isoMessageLoggerHelper;
   private final IsoResponseSender isoResponseSender;
 
-  private static final int REQUEST_MTI = 0x800;
-  private static final int RESPONSE_MTI = 0x810;
-  private static final Set<Integer> NETWORK_MTI = Set.of(REQUEST_MTI, RESPONSE_MTI);
 
-  @Override
-  public boolean applies(@NotNull IsoMessage isoMessage) {
-    return NETWORK_MTI.contains(isoMessage.getType());
-  }
-
-  @Override
-  public boolean onMessage(@NotNull ChannelHandlerContext channelHandlerContext,
+  public void onMessage(@NotNull ChannelHandlerContext channelHandlerContext,
       @NotNull IsoMessage isoMessage) {
 
     isoMessageLoggerHelper.logIsoMessage(isoMessage, IsoMessageLoggerHelper.INCOMING_ISO);
@@ -49,7 +39,7 @@ public class NetworkProcessorParticipant implements IsoMessageListener<IsoMessag
     } else if (StringUtils.equals(nic, NetworkInformationCode.LOGOFF.getCode())) {
       handleSignOff(channelHandlerContext, isoMessage);
     } else if (StringUtils.equals(nic, NetworkInformationCode.ECHO.getCode())) {
-      if (isoMessage.getType() == RESPONSE_MTI) {
+      if (isoMessage.getType() == IsoFieldHelper.NETWORK_RESPONSE_MTI) {
         echoTracker.onReply(IsoFields.of(isoMessage).stan(),
             IsoFields.of(isoMessage).responseCode());
       }
@@ -57,18 +47,17 @@ public class NetworkProcessorParticipant implements IsoMessageListener<IsoMessag
     } else if (StringUtils.equals(nic, NetworkInformationCode.CUTOVER.getCode())) {
       acknowledge(channelHandlerContext, isoMessage, "cut over");
     }
-    return false;
   }
 
   private void handleSignOn(ChannelHandlerContext channelHandlerContext, IsoMessage isoMessage) {
     switch (isoMessage.getType()) {
-      case REQUEST_MTI -> {
+      case IsoFieldHelper.NETWORK_REQUEST_MTI -> {
         log.info(AppLogMessage.message("#Network - got message sign on request"));
         signOnManager.onHostSignOn();
 
         sendApproved(channelHandlerContext, isoMessage);
       }
-      case RESPONSE_MTI -> {
+      case IsoFieldHelper.NETWORK_RESPONSE_MTI -> {
         log.info(AppLogMessage.message("#Network - got message sign on response"));
         signOnManager.onReply(IsoFields.of(isoMessage).stan(),
             IsoFields.of(isoMessage).responseCode());
@@ -78,7 +67,7 @@ public class NetworkProcessorParticipant implements IsoMessageListener<IsoMessag
   }
 
   private void handleSignOff(ChannelHandlerContext channelHandlerContext, IsoMessage isoMessage) {
-    if (isoMessage.getType() == REQUEST_MTI) {
+    if (isoMessage.getType() == IsoFieldHelper.NETWORK_REQUEST_MTI) {
       // first, so we stop counting as signed on before the peer sees the reply
       signOnManager.signOff();
     }
@@ -89,11 +78,11 @@ public class NetworkProcessorParticipant implements IsoMessageListener<IsoMessag
   private void acknowledge(ChannelHandlerContext channelHandlerContext, IsoMessage isoMessage,
       String operation) {
     switch (isoMessage.getType()) {
-      case REQUEST_MTI -> {
+      case IsoFieldHelper.NETWORK_REQUEST_MTI -> {
         log.info(AppLogMessage.message("#Network - got message {} request", operation));
         sendApproved(channelHandlerContext, isoMessage);
       }
-      case RESPONSE_MTI -> log.info(AppLogMessage.message("#Network - got message {} response", operation));
+      case IsoFieldHelper.NETWORK_RESPONSE_MTI -> log.info(AppLogMessage.message("#Network - got message {} response", operation));
       default -> warnUnexpectedType(isoMessage);
     }
   }

@@ -350,4 +350,21 @@ class SystemPropertiesServiceImplTest {
           .isEqualTo("21.00-QR");
     }
   }
+
+  @Test
+  @DisplayName("the cache is filled while the context is built, before anything can connect")
+  void cacheIsFilledDuringContextRefresh() {
+    SystemPropertiesRepository repository = org.mockito.Mockito.mock(SystemPropertiesRepository.class);
+    try (var context = new org.springframework.context.annotation.AnnotationConfigApplicationContext()) {
+      context.registerBean(SystemPropertiesRepository.class, () -> repository);
+      context.registerBean(com.nantaaditya.sotres.helper.JsltTransformationHelper.class,
+          () -> org.mockito.Mockito.mock(com.nantaaditya.sotres.helper.JsltTransformationHelper.class));
+      context.register(SystemPropertiesServiceImpl.class);
+
+      // a refresh never publishes ApplicationReadyEvent
+      context.refresh();
+
+      org.mockito.Mockito.verify(repository).findAll();
+    }
+  }
 }

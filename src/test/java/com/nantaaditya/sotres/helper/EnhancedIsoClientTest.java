@@ -13,7 +13,6 @@ import static org.mockito.Mockito.when;
 
 import com.github.kpavlov.jreactive8583.client.ClientConfiguration;
 import com.github.kpavlov.jreactive8583.iso.MessageFactory;
-import com.nantaaditya.sotres.model.constant.IsoCallbackConstant;
 import com.nantaaditya.sotres.model.constant.IsoCategory;
 import com.nantaaditya.sotres.model.constant.ManagerConstant;
 import com.nantaaditya.sotres.model.constant.ObservationConstant;
@@ -138,7 +137,6 @@ class EnhancedIsoClientTest {
         correlationRegistry,
         isoResponseSender,
         isoMessageLoggerHelper,
-        systemPropertiesService,
         tracerHelper,
         participantConfigurationProperties,
         clientProperties,
@@ -167,7 +165,7 @@ class EnhancedIsoClientTest {
     });
 
     // for CrossClassCorrelation: TransactionResponseParticipant.onMessage() reads the callback
-    // classification off ctx.channel().attr(...) — set upstream by IsoCallbackResponseHandler.
+    // classification off ctx.channel().attr(...) — set upstream by InboundClassifier.
     lenient().when(ctx.channel()).thenReturn(channel);
     lenient().when(channel.attr(any())).thenReturn(callbackAttribute);
   }
@@ -348,8 +346,7 @@ class EnhancedIsoClientTest {
       TestClient client = new TestClient(new IsoClientConfigurationRequest(
           new InetSocketAddress("localhost", 5000),
           ClientConfiguration.newBuilder().build(),
-          messageFactory, correlationRegistry, isoResponseSender, isoMessageLoggerHelper,
-          systemPropertiesService, tracerHelper, participantConfigurationProperties, clientProperties,
+          messageFactory, correlationRegistry, isoResponseSender, isoMessageLoggerHelper, tracerHelper, participantConfigurationProperties, clientProperties,
           observationRegistry, mock(ConnectionMonitor.class), new HealthCheckHelper()));
       when(channel.isWritable()).thenReturn(true);
       client.useChannel(channel);
@@ -372,8 +369,7 @@ class EnhancedIsoClientTest {
       TestClient c = new TestClient(new IsoClientConfigurationRequest(
           new InetSocketAddress("localhost", 5000),
           ClientConfiguration.newBuilder().build(),
-          messageFactory, registry, isoResponseSender, isoMessageLoggerHelper,
-          systemPropertiesService, tracerHelper, participantConfigurationProperties, clientProperties,
+          messageFactory, registry, isoResponseSender, isoMessageLoggerHelper, tracerHelper, participantConfigurationProperties, clientProperties,
           observationRegistry, mock(ConnectionMonitor.class), signedOn()));
       when(channel.isWritable()).thenReturn(true);
       lenient().when(channel.writeAndFlush(any())).thenReturn(channelFuture);
@@ -453,8 +449,7 @@ class EnhancedIsoClientTest {
       TestClient client = new TestClient(new IsoClientConfigurationRequest(
           new InetSocketAddress("localhost", 5000),
           ClientConfiguration.newBuilder().build(),
-          messageFactory, registry, isoResponseSender, isoMessageLoggerHelper,
-          systemPropertiesService, tracerHelper, participantConfigurationProperties, clientProperties,
+          messageFactory, registry, isoResponseSender, isoMessageLoggerHelper, tracerHelper, participantConfigurationProperties, clientProperties,
           observationRegistry, mock(ConnectionMonitor.class), signedOn()));
       when(channel.isWritable()).thenReturn(true);
       when(channel.writeAndFlush(any())).thenReturn(channelFuture);
@@ -484,8 +479,7 @@ class EnhancedIsoClientTest {
       TestClient c = new TestClient(new IsoClientConfigurationRequest(
           new InetSocketAddress("localhost", 5000),
           ClientConfiguration.newBuilder().build(),
-          messageFactory, registry, isoResponseSender, isoMessageLoggerHelper,
-          systemPropertiesService, tracerHelper, participantConfigurationProperties, clientProperties,
+          messageFactory, registry, isoResponseSender, isoMessageLoggerHelper, tracerHelper, participantConfigurationProperties, clientProperties,
           testObservationRegistry, mock(ConnectionMonitor.class), signedOn()));
       when(channel.isWritable()).thenReturn(true);
       lenient().when(channel.writeAndFlush(any())).thenReturn(channelFuture);
@@ -567,7 +561,7 @@ class EnhancedIsoClientTest {
     private static final String RRN = "770099000001";
 
     @Test
-    @DisplayName("client-side send() and participant-side onMessage() tag their iso.message "
+    @DisplayName("client-side send() and participant-side complete() tag their iso.message "
         + "observation with the same requestId (DE37/RRN) on the one app-wide ObservationRegistry")
     void send_and_onMessage_shareSameRequestIdOnSharedRegistry() throws Exception {
       // one shared TestObservationRegistry, exactly like the single ObservationRegistry bean
@@ -579,8 +573,7 @@ class EnhancedIsoClientTest {
       TestClient client = new TestClient(new IsoClientConfigurationRequest(
           new InetSocketAddress("localhost", 5000),
           ClientConfiguration.newBuilder().build(),
-          messageFactory, correlation, isoResponseSender, isoMessageLoggerHelper,
-          systemPropertiesService, tracerHelper, participantConfigurationProperties, clientProperties,
+          messageFactory, correlation, isoResponseSender, isoMessageLoggerHelper, tracerHelper, participantConfigurationProperties, clientProperties,
           sharedRegistry, mock(ConnectionMonitor.class), signedOn()));
       when(channel.isWritable()).thenReturn(true);
       when(channel.writeAndFlush(any())).thenReturn(channelFuture);
@@ -588,8 +581,7 @@ class EnhancedIsoClientTest {
       client.useChannel(channel);
 
       TransactionResponseParticipant participant = new TransactionResponseParticipant(
-          systemPropertiesService, correlation, sharedRegistry, isoMessageLoggerHelper,
-          isoResponseSender, tracerHelper, tracer, clientProperties, Runnable::run);
+          sharedRegistry, isoMessageLoggerHelper, isoResponseSender, tracerHelper, tracer, Runnable::run);
 
       IsoMessage req = isoMsgWithRrn(RRN);
       IsoMessage resp = isoMsgWithRrn(RRN);
@@ -599,14 +591,10 @@ class EnhancedIsoClientTest {
         Future<IsoMessage> sending = pool.submit(() -> client.send(req, Duration.ofSeconds(3)));
         await().pollDelay(Duration.ofMillis(60)).atMost(Duration.ofSeconds(1)).until(() -> true);
 
-        // NOTE: TransactionResponseParticipant.onMessage() does NOT itself resolve the
-        // CorrelationRegistry future (see the separately-flagged finding on
-        // TransactionResponseParticipantTest.onMessage_completesCorrelationAndReturnsFalse) — in
-        // production that's done by IsoCallbackResponseHandler, upstream in the same Netty
-        // pipeline, before onMessage() ever runs. Reproduce that ordering explicitly here so
-        // this test verifies observation correlation, not the separate completion gap.
+        // InboundClassifier completes the correlation before the participant sees the reply
         correlation.complete(resp);
-        participant.onMessage(ctx, resp);
+        participant.complete(resp, com.nantaaditya.sotres.model.dto.InboundMessage.registryReply(
+            com.nantaaditya.sotres.model.constant.IsoCategory.SUCCESS));
 
         sending.get(3, TimeUnit.SECONDS);
       } finally {
@@ -670,9 +658,8 @@ class EnhancedIsoClientTest {
   class PipelineWiring {
 
     @Test
-    @DisplayName("configurePipeline inserts IsoCallbackResponseHandler right after the decoder, "
-        + "ahead of the framework's message-listener dispatcher")
-    void configurePipeline_insertsCallbackHandlerBeforeMessageDispatcher() {
+    @DisplayName("configurePipeline places the idle timer ahead of the message dispatcher")
+    void configurePipeline_placesIdleTimer() {
       TestClient client = buildClient();
       io.netty.channel.embedded.EmbeddedChannel channel = new io.netty.channel.embedded.EmbeddedChannel();
       // mirrors Iso8583ChannelInitializer.initChannel(): decoder added first, then (eventually)
@@ -684,13 +671,6 @@ class EnhancedIsoClientTest {
       client.getConfigurer().configurePipeline(channel.pipeline(), ClientConfiguration.newBuilder().build());
 
       java.util.List<String> names = channel.pipeline().names();
-      int decoderIndex = names.indexOf("iso8583Decoder");
-      int callbackIndex = names.indexOf(IsoCallbackConstant.CALLBACK_NAME);
-      int dispatcherIndex = names.indexOf("messageHandler");
-
-      assertThat(callbackIndex).as("callback handler position").isEqualTo(decoderIndex + 1);
-      assertThat(callbackIndex).as("callback handler must run before the message dispatcher")
-          .isLessThan(dispatcherIndex);
       assertThat(names.indexOf("idleTimer")).as("idle timer sees reads and writes before the dispatcher")
           .isBetween(names.indexOf("iso8583Encoder") + 1, names.indexOf("messageHandler") - 1);
       assertThat(names.indexOf("idleEcho")).isEqualTo(names.indexOf("idleTimer") + 1);

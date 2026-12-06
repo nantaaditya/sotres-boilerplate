@@ -27,6 +27,7 @@ package "HTTP API Lane" as group_api {
 }
 
 package "ISO Processing" as group_iso {
+  component "Inbound Dispatcher\n+ Classifier" as node_inbound_dispatcher #FEF3C7
   component "Processor Participant" as node_transaction_participant #FEF3C7
   component "Transaction Handler" as node_transaction_handler #FEF3C7
   component "Enhanced ISO Client" as node_enhanced_iso_client #FEF3C7
@@ -59,6 +60,7 @@ component "Downstream REST" as node_downstream_rest #E0E7FF
 url of node_app_filter is [[https://github.com/nantaaditya/sotres-boilerplate/blob/master/src/main/java/com/nantaaditya/sotres/interceptor/HeaderFilter.java]]
 url of node_example_controller is [[https://github.com/nantaaditya/sotres-boilerplate/blob/master/src/main/java/com/nantaaditya/sotres/api/ExampleController.java]]
 url of node_ops_controllers is [[https://github.com/nantaaditya/sotres-boilerplate/tree/master/src/main/java/com/nantaaditya/sotres/api/internal]]
+url of node_inbound_dispatcher is [[https://github.com/nantaaditya/sotres-boilerplate/blob/master/src/main/java/com/nantaaditya/sotres/participant/InboundDispatcher.java]]
 url of node_transaction_participant is [[https://github.com/nantaaditya/sotres-boilerplate/blob/master/src/main/java/com/nantaaditya/sotres/participant/TransactionProcessorParticipant.java]]
 url of node_transaction_handler is [[https://github.com/nantaaditya/sotres-boilerplate/blob/master/src/main/java/com/nantaaditya/sotres/strategy/transaction/AbstractTransactionHandler.java]]
 url of node_enhanced_iso_client is [[https://github.com/nantaaditya/sotres-boilerplate/blob/master/src/main/java/com/nantaaditya/sotres/helper/EnhancedIsoClient.java]]
@@ -93,17 +95,18 @@ node_system_properties --> node_property_store : load
 node_deadletter_service --> node_deadletter_store : access
 node_deadletter_service --> node_retry_processor : retry
 node_retry_processor --> node_deadletter_store : update
-node_iso_server --> node_transaction_participant : transaction msg
+node_iso_server --> node_inbound_dispatcher : every ISO msg
+node_inbound_dispatcher --> node_correlation_registry : complete reply
+node_inbound_dispatcher --> node_transaction_participant : request /\ncallback reply
 node_transaction_participant --> node_transaction_handler : selector
-node_transaction_participant --> node_response_participant: response registry
+node_inbound_dispatcher --> node_response_participant : response\nregistry reply
 node_transaction_handler --> node_rest_strategy : delegate
 node_rest_strategy --> node_transaction_client : REST
 node_transaction_client <--> node_downstream_rest : send
 node_rest_strategy --> node_iso_server : ISO resp
 node_enhanced_iso_client ..> node_iso_server: send
 node_enhanced_iso_client ..> node_correlation_registry : register
-node_response_participant --> node_correlation_registry : deliver
-node_iso_server --> node_network_participant : network msg
+node_inbound_dispatcher --> node_network_participant : network msg
 node_network_service --> node_enhanced_iso_client : send
 node_enhanced_iso_client --> node_connection_monitor : connection events,\nidle echo
 node_connection_monitor --> node_sign_on_manager : connected /\ndisconnected

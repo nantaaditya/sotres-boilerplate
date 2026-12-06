@@ -11,6 +11,7 @@ import com.nantaaditya.sotres.e2e.support.IsoMessages;
 import com.nantaaditya.sotres.helper.EnhancedIsoClient;
 import com.nantaaditya.sotres.model.constant.ConfigGroup;
 import com.nantaaditya.sotres.service.internal.SystemPropertiesService;
+import com.nantaaditya.sotres.support.LogCapture;
 import com.solab.iso8583.IsoMessage;
 import java.time.Duration;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -26,7 +27,7 @@ import org.springframework.test.context.DynamicPropertySource;
 /**
  * Case 2 (CALLBACK mode) regression test: {@link EnhancedIsoClient#sendWithCallback} sends an
  * ISO8583 request to the switch; the correlated reply arrives back on the same connection and is
- * classified by {@code IsoCallbackResponseHandler} before reaching
+ * classified by {@code InboundClassifier} before reaching
  * {@code TransactionProcessorParticipant}.
  *
  * <p>Locks in the fix for the "reply-to-a-reply" bug: a callback-mode correlated response must
@@ -34,19 +35,7 @@ import org.springframework.test.context.DynamicPropertySource;
  * ({@code RequestContext.callbackResponse}), since there is nobody on the switch side waiting for
  * one.
  *
- * <p>Uses its own init script ({@code e2e/callback-mode-init.sql}) with {@code
- * registry.callback_selector} pre-seeded, because {@code IsoCallbackResponseHandler} captures
- * that selector list once, at client-connect time during context startup -- a
- * {@code systemPropertiesService.reload(...)} call from within the test would not reach the
- * already-constructed handler on the live connection.
- *
- * <p>Declares its own {@code ISO_HOST}/{@code DOWNSTREAM} rather than reusing
- * {@code SharedInfraE2eTestBase}'s: this test forces an ISO reconnect mid-run
- * ({@code ISO_HOST.disconnectClient()}), which -- when merged into a shared Spring context with
- * other e2e classes -- was found to leave the shared HikariCP connection pool broken for whichever
- * class runs next (observed: {@code HikariPool total=0}, cascading into ~50s
- * {@code systemPropertiesService.reload()} stalls in the following class). Keeping its own context
- * avoids that entirely.
+ * <p>Declares its own {@code ISO_HOST}/{@code DOWNSTREAM}, so it keeps its own Spring context.
  */
 class CallbackModeE2eTest extends BaseIntegrationTest {
 
@@ -93,16 +82,6 @@ class CallbackModeE2eTest extends BaseIntegrationTest {
       systemPropertiesService.reload(group);
     }
 
-    // IsoCallbackResponseHandler reads registry.callback_selector once, at pipeline-construction
-    // time on connect -- and that first connect happens during context refresh, before
-    // SystemPropertiesServiceImpl.onStart() (ApplicationReadyEvent) populates the config cache.
-    // Force a reconnect now (config is definitely loaded by this point) so the handler bound to
-    // the live connection actually has the seeded selector.
-    ISO_HOST.disconnectClient();
-    await().atMost(Duration.ofSeconds(10)).until(() -> !ISO_HOST.isClientConnected());
-    await().atMost(Duration.ofSeconds(20)).until(ISO_HOST::isClientConnected);
-    await().atMost(Duration.ofSeconds(10)).until(healthCheckHelper::isSignedOn);
-
     DOWNSTREAM.resetAll();
     ISO_HOST.drain();
   }
@@ -128,22 +107,37 @@ class CallbackModeE2eTest extends BaseIntegrationTest {
     assertThat(sentRequest).as("callback request reached the switch").isNotNull();
     ISO_HOST.drain();
 
-    // simulate the switch's correlated reply -- same DE3/DE7/DE11/DE37/DE48(PI) as the request,
-    // so CorrelationRegistry.complete() matches it and IsoCallbackResponseHandler classifies it
-    // SUCCESS before handing it to TransactionProcessorParticipant.
-    IsoMessage reply = IsoMessages.callbackReply(request, "E001", "00");
-    ISO_HOST.send(reply);
+    // the switch's correlated reply -- same DE3/DE7/DE11/DE37/DE48(PI) as the request. No handler
+    // is registered for its selector, so the participant takes its "no handler" branch, which must
+    // write nothing for a reply.
+    try (LogCapture logs = LogCapture.start()) {
+      ISO_HOST.send(IsoMessages.callbackReply(request, "E001", "00"));
 
-    // TransactionProcessorParticipant finds no AbstractTransactionHandler for selector
-    // "21.97-E001" and falls into its "no handler" branch, calling
-    // IsoResponseSender.sendResponseWithObservation -- which must now skip the write because
-    // RequestContext.callbackResponse is true for this message.
-    boolean noReplyWrittenBack = ISO_HOST.noMessage(
-        m -> rrn.equals(str(m, 37)), Duration.ofSeconds(3));
+      assertThat(ISO_HOST.noFrameContaining(rrn, Duration.ofSeconds(3)))
+          .as("nothing is written back for the correlated reply")
+          .isTrue();
+      await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertThat(logs.messages())
+          .anyMatch(message -> message.contains("skipping unknown transaction handler 21.97-E001")));
+    }
+  }
 
-    assertThat(noReplyWrittenBack)
-        .as("no second ISO reply written back for the callback-mode correlated response")
-        .isTrue();
+  @Test
+  @DisplayName("a reply on a selector that is not registered is neither answered nor forwarded")
+  void unlistedReply_isNotAnswered() throws InterruptedException {
+    String rrn = "RRN000000202";
+    IsoMessage request = IsoMessages.authRequest(
+        "4111111111111111", "970000", 150000, nextStan(), rrn, "E999");
+
+    try (LogCapture logs = LogCapture.start()) {
+      ISO_HOST.send(IsoMessages.callbackReply(request, "E999", "00"));
+
+      await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertThat(logs.messages())
+          .anyMatch(message -> message.contains("unregistered reply 21.97-E999")));
+      assertThat(ISO_HOST.noFrameContaining(rrn, Duration.ofSeconds(3)))
+          .as("nothing is written back for an unlisted reply")
+          .isTrue();
+    }
+    assertThat(DOWNSTREAM.getAllServeEvents()).isEmpty();
   }
 
   private static String str(IsoMessage message, int field) {

@@ -91,6 +91,18 @@ class IsoResponseSenderTest {
   @DisplayName("sendResponseWithObservation(ParticipantContext, String, Throwable)")
   class SendResponseWithObservation {
 
+    @Test
+    @DisplayName("a response MTI is never answered, even without a request context")
+    void sendResponseWithObservation_responseMtiWithoutContext_writesNothing() {
+      IsoMessage reply = new IsoMessage();
+      reply.setType(0x210);
+      participantContext.onUpdate(channelHandlerContext, reply, null, null, observation);
+
+      isoResponseSender.sendResponseWithObservation(participantContext, "96", null);
+
+      verify(channelHandlerContext, org.mockito.Mockito.never()).writeAndFlush(org.mockito.ArgumentMatchers.any());
+    }
+
     @Mock
     private MessageFactoryHelper messageFactoryHelper;
     @Mock

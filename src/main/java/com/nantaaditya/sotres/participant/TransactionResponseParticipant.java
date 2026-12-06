@@ -1,28 +1,21 @@
 package com.nantaaditya.sotres.participant;
 
-import com.github.kpavlov.jreactive8583.IsoMessageListener;
-import com.nantaaditya.sotres.helper.CorrelationRegistry;
 import com.nantaaditya.sotres.helper.IsoFields;
 import com.nantaaditya.sotres.helper.IsoMessageLoggerHelper;
 import com.nantaaditya.sotres.helper.IsoObservationContext;
 import com.nantaaditya.sotres.helper.IsoResponseSender;
 import com.nantaaditya.sotres.helper.ObservationHelper;
 import com.nantaaditya.sotres.helper.TracerHelper;
-import com.nantaaditya.sotres.model.constant.ConfigGroup;
-import com.nantaaditya.sotres.model.constant.IsoCallbackConstant;
 import com.nantaaditya.sotres.model.constant.IsoCategory;
 import com.nantaaditya.sotres.model.constant.IsoResponseCode;
-import com.nantaaditya.sotres.model.constant.RegistryType;
+import com.nantaaditya.sotres.model.dto.InboundMessage;
 import com.nantaaditya.sotres.model.logger.AppLogMessage;
-import com.nantaaditya.sotres.properties.ClientProperties;
-import com.nantaaditya.sotres.service.internal.SystemPropertiesService;
 import com.solab.iso8583.IsoMessage;
 import io.micrometer.observation.Observation;
 import io.micrometer.observation.ObservationRegistry;
 import io.micrometer.tracing.Span;
 import io.micrometer.tracing.Tracer;
 import io.micrometer.tracing.Tracer.SpanInScope;
-import io.netty.channel.ChannelHandlerContext;
 import jakarta.validation.constraints.NotNull;
 import java.util.Map;
 import java.util.concurrent.Executor;
@@ -34,17 +27,13 @@ import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
 
 /**
- * Completes the {@link CorrelationRegistry} future for an inbound ISO response when the
- * client runs in {@link RegistryType#RESPONSE} mode (an application flow sent a request via
- * {@code EnhancedIsoClient.send(...)} and is blocked waiting for the matching response).
+ * Records a reply in response mode, where an application flow sent a request via
+ * {@code EnhancedIsoClient.send(...)} and is blocked waiting for it. {@code InboundClassifier} has
+ * already completed the correlation; this class only observes and logs the reply.
  *
- * <p>{@link TransactionProcessorParticipant} yields these messages via
- * {@code isResponseRegistryEnabled}, so exactly one participant acts on them.
- *
- * <p>{@code onMessage} runs on the Netty event loop, same as {@link TransactionProcessorParticipant}
+ * <p>{@code complete} runs on the ISO client's message thread, same as {@link TransactionProcessorParticipant}
  * — the same {@code ABORT} rejection-policy requirement applies here too. A rejection has no ISO
- * reply to send (this class only completes futures), so it just logs and stops the observation
- * rather than erroring.
+ * reply to send, so it records the loss and stops the observation.
  *
  * <p>Deliberately uses its own executor ({@link #ISO_TRANSACTION_EXECUTOR}), separate from
  * {@link TransactionProcessorParticipant}'s: a fast completion (just resolving a
@@ -54,59 +43,40 @@ import org.springframework.stereotype.Component;
  */
 @Log4j2
 @Component
-public class TransactionResponseParticipant
-    implements IsoMessageListener<IsoMessage>, IsoCallbackConstant {
+public class TransactionResponseParticipant {
 
   // registered by AsyncTaskConfiguration from apps.async.configurations.isoTransactionResponse
   static final String ISO_TRANSACTION_EXECUTOR = "isoTransactionResponseAsyncTaskExecutor";
 
-  private final SystemPropertiesService systemPropertiesService;
-  private final CorrelationRegistry correlationRegistry;
   private final ObservationRegistry observationRegistry;
   private final IsoMessageLoggerHelper isoMessageLoggerHelper;
   private final IsoResponseSender isoResponseSender;
   private final TracerHelper tracerHelper;
   private final Tracer tracer;
   private final Executor isoTransactionExecutor;
-  private final ClientProperties clientProperties;
 
-  public TransactionResponseParticipant(SystemPropertiesService systemPropertiesService,
-      CorrelationRegistry correlationRegistry, ObservationRegistry observationRegistry,
+  public TransactionResponseParticipant(ObservationRegistry observationRegistry,
       IsoMessageLoggerHelper isoMessageLoggerHelper, IsoResponseSender isoResponseSender, TracerHelper tracerHelper,
-      Tracer tracer, ClientProperties clientProperties,
-      @Lazy @Qualifier(ISO_TRANSACTION_EXECUTOR) Executor isoTransactionExecutor) {
+      Tracer tracer, @Lazy @Qualifier(ISO_TRANSACTION_EXECUTOR) Executor isoTransactionExecutor) {
 
-    this.systemPropertiesService = systemPropertiesService;
-    this.correlationRegistry = correlationRegistry;
     this.observationRegistry = observationRegistry;
     this.isoMessageLoggerHelper = isoMessageLoggerHelper;
     this.isoResponseSender = isoResponseSender;
     this.tracerHelper = tracerHelper;
     this.tracer = tracer;
-    this.clientProperties = clientProperties;
     this.isoTransactionExecutor = isoTransactionExecutor;
 
   }
 
-  /**
-   * Handle non-network messages when response-registry mode is enabled and the selector is
-   * eligible. Runs on the event loop for every inbound message, so it derives the selector only.
-   */
-  @Override
-  public boolean applies(@NotNull IsoMessage isoMessage) {
-    return !MTIS.contains(isoMessage.getType()) && isResponseRegistryEnabled(isoMessage);
-  }
-
-  @Override
-  public boolean onMessage(@NotNull ChannelHandlerContext ctx, @NotNull IsoMessage isoMessage) {
-    // start observation + manual span on the event loop; hand the completion to a worker thread
+  public void complete(@NotNull IsoMessage isoMessage, @NotNull InboundMessage inbound) {
+    // start observation + manual span on the message thread; hand the completion to a worker thread
     IsoObservationContext isoContext = tracerHelper.startIsoObservation(isoMessage, observationRegistry);
     Observation observation = isoContext.observation();
     Span span = isoContext.span();
     Map<String, String> mdc = isoContext.mdc();
 
     try (SpanInScope _ = tracer.withSpan(span)) {
-      IsoCategory isoCategory = completeCorrelation(isoMessage);
+      IsoCategory isoCategory = inbound.category();
       isoMessageLoggerHelper.logIsoMessage(isoMessage, IsoMessageLoggerHelper.INCOMING_ISO);
       isoTransactionExecutor.execute(() -> completeResponse(isoMessage, isoCategory, observation, span, mdc));
 
@@ -116,31 +86,8 @@ public class TransactionResponseParticipant
       log.info(AppLogMessage.message("#Transaction - response message with RRN {} received", IsoFields.of(isoMessage).rrn()));
     } catch (RejectedExecutionException rejected) {
       handleRejectedTransaction(isoMessage, rejected, observation, span);
-      return false;
     } finally {
       tracerHelper.restoreCallerMdc(isoContext);
-    }
-
-    return false;
-  }
-
-  // resolves the waiting CorrelationRegistry future for this response and classifies the
-  // outcome. A completion failure must never abort onMessage — there is no ISO reply to send
-  // here regardless (this class only completes futures) — so it is logged and swallowed.
-  //
-  // NOTE: IsoCallbackResponseHandler also calls correlationRegistry.complete(...), gated by the
-  // registry.callback_selector config, upstream in the same pipeline. If that selector list ever
-  // overlaps with registry.response_selector for a given message, this call becomes a harmless
-  // second completion (CorrelationRegistry.complete is idempotent-safe — see its javadoc) except
-  // for a misleading ORPHAN log line from whichever call runs second. Keep the two selector
-  // configs disjoint to avoid that log noise.
-  private IsoCategory completeCorrelation(IsoMessage isoMessage) {
-    try {
-      return correlationRegistry.complete(isoMessage);
-    } catch (Exception e) {
-      log.error(AppLogMessage.message("#Transaction - correlation completion failed for RRN {}",
-          IsoFields.of(isoMessage).rrn()).error(e));
-      return null;
     }
   }
 
@@ -185,10 +132,4 @@ public class TransactionResponseParticipant
     span.end();
   }
 
-  private boolean isResponseRegistryEnabled(IsoMessage isoMessage) {
-    // read per message, not snapshotted in the constructor, which runs before the config cache is warm
-    return RegistryType.RESPONSE == clientProperties.getRegistryType()
-        && ConfigGroup.getList(systemPropertiesService, ConfigGroup.REGISTRY_RESPONSE_SELECTOR)
-            .contains(IsoFields.of(isoMessage).selector());
-  }
 }

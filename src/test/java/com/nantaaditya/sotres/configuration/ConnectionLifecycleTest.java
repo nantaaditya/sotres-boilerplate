@@ -1,5 +1,6 @@
 package com.nantaaditya.sotres.configuration;
 
+import com.nantaaditya.sotres.participant.InboundDispatcher;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.Mockito.mock;
@@ -15,16 +16,12 @@ import com.nantaaditya.sotres.helper.IsoResponseSender;
 import com.nantaaditya.sotres.helper.MessageFactoryHelper;
 import com.nantaaditya.sotres.helper.TracerHelper;
 import com.nantaaditya.sotres.model.constant.PackagerConstant;
-import com.nantaaditya.sotres.participant.NetworkProcessorParticipant;
-import com.nantaaditya.sotres.participant.TransactionProcessorParticipant;
-import com.nantaaditya.sotres.participant.TransactionResponseParticipant;
 import com.nantaaditya.sotres.properties.ClientProperties;
 import com.nantaaditya.sotres.properties.IsoMessageProperties;
 import com.nantaaditya.sotres.properties.ParticipantConfigurationProperties;
 import com.nantaaditya.sotres.properties.embedded.IsoMessageConnectionConfiguration;
 import com.nantaaditya.sotres.properties.embedded.IsoMessageLogConfiguration;
 import com.nantaaditya.sotres.properties.embedded.IsoMessageNetworkConfiguration;
-import com.nantaaditya.sotres.service.internal.SystemPropertiesService;
 import com.nantaaditya.sotres.support.LogCapture;
 import com.solab.iso8583.IsoMessage;
 import io.micrometer.observation.ObservationRegistry;
@@ -147,16 +144,13 @@ class ConnectionLifecycleTest {
     return new CoreConfiguration(
         properties,
         messageFactoryHelper,
-        mock(SystemPropertiesService.class),
         mock(CorrelationRegistry.class),
         mock(TracerHelper.class),
         mock(IsoResponseSender.class),
         loggerHelper,
         mock(ParticipantConfigurationProperties.class),
         mock(ClientProperties.class),
-        mock(NetworkProcessorParticipant.class),
-        mock(TransactionProcessorParticipant.class),
-        mock(TransactionResponseParticipant.class),
+        mock(InboundDispatcher.class),
         ObservationRegistry.create(),
         new ConnectionMonitor(
             new SignOnManager(healthCheckHelper, messageFactoryHelper, loggerHelper, properties),
