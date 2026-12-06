@@ -34,7 +34,7 @@ import org.springframework.stereotype.Component;
  * <p>{@link TransactionProcessorParticipant} yields these messages via
  * {@code isResponseRegistryEnabled}, so exactly one participant acts on them.
  *
- * <p>{@code onMessage} runs on the Netty event loop, same as {@link TransactionProcessorParticipant}
+ * <p>{@code complete} runs on the ISO client's message thread, same as {@link TransactionProcessorParticipant}
  * — the same {@code ABORT} rejection-policy requirement applies here too. A rejection has no ISO
  * reply to send (this class only completes futures), so it just logs and stops the observation
  * rather than erroring.
@@ -73,7 +73,7 @@ public class TransactionResponseParticipant {
   }
 
   public void complete(@NotNull IsoMessage isoMessage, @NotNull InboundMessage inbound) {
-    // start observation + manual span on the event loop; hand the completion to a worker thread
+    // start observation + manual span on the message thread; hand the completion to a worker thread
     IsoObservationContext isoContext = tracerHelper.startIsoObservation(isoMessage, observationRegistry);
     Observation observation = isoContext.observation();
     Span span = isoContext.span();

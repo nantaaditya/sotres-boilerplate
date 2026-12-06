@@ -1,6 +1,7 @@
 package com.nantaaditya.sotres.participant;
 
 import com.nantaaditya.sotres.helper.EchoTracker;
+import com.nantaaditya.sotres.helper.IsoFieldHelper;
 import com.nantaaditya.sotres.helper.IsoFields;
 import com.nantaaditya.sotres.helper.IsoMessageLoggerHelper;
 import com.nantaaditya.sotres.helper.IsoResponseSender;
@@ -26,8 +27,6 @@ public class NetworkProcessorParticipant {
   private final IsoMessageLoggerHelper isoMessageLoggerHelper;
   private final IsoResponseSender isoResponseSender;
 
-  private static final int REQUEST_MTI = 0x800;
-  private static final int RESPONSE_MTI = 0x810;
 
   public void onMessage(@NotNull ChannelHandlerContext channelHandlerContext,
       @NotNull IsoMessage isoMessage) {
@@ -40,7 +39,7 @@ public class NetworkProcessorParticipant {
     } else if (StringUtils.equals(nic, NetworkInformationCode.LOGOFF.getCode())) {
       handleSignOff(channelHandlerContext, isoMessage);
     } else if (StringUtils.equals(nic, NetworkInformationCode.ECHO.getCode())) {
-      if (isoMessage.getType() == RESPONSE_MTI) {
+      if (isoMessage.getType() == IsoFieldHelper.NETWORK_RESPONSE_MTI) {
         echoTracker.onReply(IsoFields.of(isoMessage).stan(),
             IsoFields.of(isoMessage).responseCode());
       }
@@ -52,13 +51,13 @@ public class NetworkProcessorParticipant {
 
   private void handleSignOn(ChannelHandlerContext channelHandlerContext, IsoMessage isoMessage) {
     switch (isoMessage.getType()) {
-      case REQUEST_MTI -> {
+      case IsoFieldHelper.NETWORK_REQUEST_MTI -> {
         log.info(AppLogMessage.message("#Network - got message sign on request"));
         signOnManager.onHostSignOn();
 
         sendApproved(channelHandlerContext, isoMessage);
       }
-      case RESPONSE_MTI -> {
+      case IsoFieldHelper.NETWORK_RESPONSE_MTI -> {
         log.info(AppLogMessage.message("#Network - got message sign on response"));
         signOnManager.onReply(IsoFields.of(isoMessage).stan(),
             IsoFields.of(isoMessage).responseCode());
@@ -68,7 +67,7 @@ public class NetworkProcessorParticipant {
   }
 
   private void handleSignOff(ChannelHandlerContext channelHandlerContext, IsoMessage isoMessage) {
-    if (isoMessage.getType() == REQUEST_MTI) {
+    if (isoMessage.getType() == IsoFieldHelper.NETWORK_REQUEST_MTI) {
       // first, so we stop counting as signed on before the peer sees the reply
       signOnManager.signOff();
     }
@@ -79,11 +78,11 @@ public class NetworkProcessorParticipant {
   private void acknowledge(ChannelHandlerContext channelHandlerContext, IsoMessage isoMessage,
       String operation) {
     switch (isoMessage.getType()) {
-      case REQUEST_MTI -> {
+      case IsoFieldHelper.NETWORK_REQUEST_MTI -> {
         log.info(AppLogMessage.message("#Network - got message {} request", operation));
         sendApproved(channelHandlerContext, isoMessage);
       }
-      case RESPONSE_MTI -> log.info(AppLogMessage.message("#Network - got message {} response", operation));
+      case IsoFieldHelper.NETWORK_RESPONSE_MTI -> log.info(AppLogMessage.message("#Network - got message {} response", operation));
       default -> warnUnexpectedType(isoMessage);
     }
   }

@@ -22,6 +22,7 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class InboundDispatcher implements IsoMessageListener<IsoMessage> {
 
+  // the name predates the dispatcher; kept so that existing trace queries still match
   private static final String SPAN_NAME = "iso-callback-message";
 
   private final InboundClassifier inboundClassifier;
