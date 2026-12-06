@@ -18,6 +18,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+import com.nantaaditya.sotres.helper.EventBodyMasker;
 import com.nantaaditya.sotres.helper.JsltTransformationHelper;
 import com.nantaaditya.sotres.helper.RetryTemplateHelper;
 import com.nantaaditya.sotres.model.constant.HeaderConstant;
@@ -105,7 +106,7 @@ class TransactionClientTest {
     transactionClient = new TransactionClient(
         systemPropertiesService, jsltTransformationHelper, objectMapper, Logbook.builder().build(),
         clientProperties, retryTemplateHelper, observationRegistry,
-          new Gson(), LOG_PROPERTIES);
+          new EventBodyMasker(new Gson(), LOG_PROPERTIES));
     ReflectionTestUtils.setField(transactionClient, "applicationName", "test-app");
   }
 
@@ -468,7 +469,7 @@ class TransactionClientTest {
       TransactionClient shortTimeoutClient = new TransactionClient(
           systemPropertiesService, jsltTransformationHelper, objectMapper, Logbook.builder().build(),
           shortReadTimeoutProperties, retryTemplateHelper, observationRegistry,
-          new Gson(), LOG_PROPERTIES);
+          new EventBodyMasker(new Gson(), LOG_PROPERTIES));
       ReflectionTestUtils.setField(shortTimeoutClient, "applicationName", "test-app");
 
       assertThatThrownBy(() -> shortTimeoutClient.send(buildRequest()))
@@ -588,7 +589,7 @@ class TransactionClientTest {
       TransactionClient singleConnectionClient = new TransactionClient(
           systemPropertiesService, jsltTransformationHelper, objectMapper, Logbook.builder().build(),
           singleConnectionProperties, retryTemplateHelper, observationRegistry,
-          new Gson(), LOG_PROPERTIES);
+          new EventBodyMasker(new Gson(), LOG_PROPERTIES));
       ReflectionTestUtils.setField(singleConnectionClient, "applicationName", "test-app");
 
       ExecutorService executor = Executors.newFixedThreadPool(2);

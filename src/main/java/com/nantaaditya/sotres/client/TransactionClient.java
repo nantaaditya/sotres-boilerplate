@@ -1,9 +1,8 @@
 package com.nantaaditya.sotres.client;
 
-import com.google.gson.Gson;
 import com.nantaaditya.sotres.helper.DateTimeHelper;
+import com.nantaaditya.sotres.helper.EventBodyMasker;
 import com.nantaaditya.sotres.helper.JsltTransformationHelper;
-import com.nantaaditya.sotres.helper.MaskingHelper;
 import com.nantaaditya.sotres.helper.ObservationHelper;
 import com.nantaaditya.sotres.helper.RestSender;
 import com.nantaaditya.sotres.helper.RetryTemplateHelper;
@@ -17,7 +16,6 @@ import com.nantaaditya.sotres.model.dto.RequestContext;
 import com.nantaaditya.sotres.model.dto.ResponseContext;
 import com.nantaaditya.sotres.model.logger.AppLogMessage;
 import com.nantaaditya.sotres.properties.ClientProperties;
-import com.nantaaditya.sotres.properties.LogProperties;
 import com.nantaaditya.sotres.properties.embedded.ClientConfiguration;
 import com.nantaaditya.sotres.service.internal.SystemPropertiesService;
 import io.micrometer.observation.Observation;
@@ -47,8 +45,7 @@ public class TransactionClient extends BaseClient {
   private final ClientConfiguration clientConfiguration;
   private final RestSender restSender;
   private final ObservationRegistry observationRegistry;
-  private final Gson gson;
-  private final LogProperties logProperties;
+  private final EventBodyMasker eventBodyMasker;
 
   @Value("${spring.application.name}")
   private String applicationName;
@@ -66,8 +63,7 @@ public class TransactionClient extends BaseClient {
       ClientProperties clientProperties,
       RetryTemplateHelper retryTemplateHelper,
       ObservationRegistry observationRegistry,
-      Gson gson,
-      LogProperties logProperties
+      EventBodyMasker eventBodyMasker
   ) {
 
     this.systemPropertiesService = systemPropertiesService;
@@ -83,8 +79,7 @@ public class TransactionClient extends BaseClient {
         retryTemplateHelper.getRetryConfiguration(CLIENT_NAME)
     );
     this.observationRegistry = observationRegistry;
-    this.gson = gson;
-    this.logProperties = logProperties;
+    this.eventBodyMasker = eventBodyMasker;
 
     log.info(AppLogMessage.message(
         "#Client - create transaction client with configuration: hostname {}, connect time out {}ms, read time out {}ms",
@@ -169,7 +164,7 @@ public class TransactionClient extends BaseClient {
 
   // events reach logs and trace backends, so they never carry the PAN in clear
   private String maskedJson(JsonNode jsonNode) {
-    return MaskingHelper.maskingJson(gson, logProperties.getSensitiveFields(), toJson(jsonNode));
+    return eventBodyMasker.mask(toJson(jsonNode));
   }
 
   private String getPath(RequestContext requestContext) {
