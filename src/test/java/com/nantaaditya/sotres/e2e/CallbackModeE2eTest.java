@@ -26,7 +26,7 @@ import org.springframework.test.context.DynamicPropertySource;
 /**
  * Case 2 (CALLBACK mode) regression test: {@link EnhancedIsoClient#sendWithCallback} sends an
  * ISO8583 request to the switch; the correlated reply arrives back on the same connection and is
- * classified by {@code IsoCallbackResponseHandler} before reaching
+ * classified by {@code InboundClassifier} before reaching
  * {@code TransactionProcessorParticipant}.
  *
  * <p>Locks in the fix for the "reply-to-a-reply" bug: a callback-mode correlated response must
@@ -35,7 +35,7 @@ import org.springframework.test.context.DynamicPropertySource;
  * one.
  *
  * <p>Uses its own init script ({@code e2e/callback-mode-init.sql}) with {@code
- * registry.callback_selector} pre-seeded, because {@code IsoCallbackResponseHandler} captures
+ * registry.callback_selector} pre-seeded, because {@code InboundClassifier} captures
  * that selector list once, at client-connect time during context startup -- a
  * {@code systemPropertiesService.reload(...)} call from within the test would not reach the
  * already-constructed handler on the live connection.
@@ -93,7 +93,7 @@ class CallbackModeE2eTest extends BaseIntegrationTest {
       systemPropertiesService.reload(group);
     }
 
-    // IsoCallbackResponseHandler reads registry.callback_selector once, at pipeline-construction
+    // InboundClassifier reads registry.callback_selector once, at pipeline-construction
     // time on connect -- and that first connect happens during context refresh, before
     // SystemPropertiesServiceImpl.onStart() (ApplicationReadyEvent) populates the config cache.
     // Force a reconnect now (config is definitely loaded by this point) so the handler bound to
@@ -129,7 +129,7 @@ class CallbackModeE2eTest extends BaseIntegrationTest {
     ISO_HOST.drain();
 
     // simulate the switch's correlated reply -- same DE3/DE7/DE11/DE37/DE48(PI) as the request,
-    // so CorrelationRegistry.complete() matches it and IsoCallbackResponseHandler classifies it
+    // so CorrelationRegistry.complete() matches it and InboundClassifier classifies it
     // SUCCESS before handing it to TransactionProcessorParticipant.
     IsoMessage reply = IsoMessages.callbackReply(request, "E001", "00");
     ISO_HOST.send(reply);

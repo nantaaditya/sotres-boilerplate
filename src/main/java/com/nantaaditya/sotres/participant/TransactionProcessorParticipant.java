@@ -1,6 +1,5 @@
 package com.nantaaditya.sotres.participant;
 
-import com.github.kpavlov.jreactive8583.IsoMessageListener;
 import com.nantaaditya.sotres.helper.HealthCheckHelper;
 import com.nantaaditya.sotres.helper.IsoFieldHelper;
 import com.nantaaditya.sotres.helper.IsoFields;
@@ -10,17 +9,14 @@ import com.nantaaditya.sotres.helper.IsoResponseSender;
 import com.nantaaditya.sotres.helper.ObservationHelper;
 import com.nantaaditya.sotres.helper.RequestContextHelper;
 import com.nantaaditya.sotres.helper.TracerHelper;
-import com.nantaaditya.sotres.model.constant.ConfigGroup;
-import com.nantaaditya.sotres.model.constant.IsoCallbackConstant;
-import com.nantaaditya.sotres.model.constant.IsoCategory;
+import com.nantaaditya.sotres.model.constant.InboundKind;
 import com.nantaaditya.sotres.model.constant.IsoResponseCode;
 import com.nantaaditya.sotres.model.constant.ManagerConstant;
-import com.nantaaditya.sotres.model.constant.RegistryType;
+import com.nantaaditya.sotres.model.dto.InboundMessage;
 import com.nantaaditya.sotres.model.dto.ParticipantContext;
 import com.nantaaditya.sotres.model.dto.RequestContext;
 import com.nantaaditya.sotres.model.dto.ResponseContext;
 import com.nantaaditya.sotres.model.logger.AppLogMessage;
-import com.nantaaditya.sotres.properties.ClientProperties;
 import com.nantaaditya.sotres.properties.IsoMessageProperties;
 import com.nantaaditya.sotres.properties.ParticipantConfigurationProperties;
 import com.nantaaditya.sotres.service.internal.SystemPropertiesService;
@@ -33,7 +29,6 @@ import io.micrometer.tracing.Span;
 import io.micrometer.tracing.Tracer;
 import io.micrometer.tracing.Tracer.SpanInScope;
 import io.netty.channel.ChannelHandlerContext;
-import io.netty.util.AttributeKey;
 import jakarta.validation.constraints.NotNull;
 import java.util.HashMap;
 import java.util.List;
@@ -60,8 +55,7 @@ import org.springframework.stereotype.Component;
  */
 @Log4j2
 @Component
-public class TransactionProcessorParticipant
-    implements IsoMessageListener<IsoMessage>, IsoCallbackConstant {
+public class TransactionProcessorParticipant {
 
   static final String ISO_TRANSACTION_EXECUTOR = "isoTransactionAsyncTaskExecutor";
   static final String ISO_TRANSACTION_BULKHEAD = "isoTransactionBulkhead";
@@ -81,7 +75,6 @@ public class TransactionProcessorParticipant
   // (it would be dead anyway), waiting less would shed transactions that still had time to finish.
   private final long inFlightAcquireTimeoutMs;
   private final IsoMessageProperties isoMessageProperties;
-  private final ClientProperties clientProperties;
   private final HealthCheckHelper healthCheckHelper;
 
   public TransactionProcessorParticipant(SystemPropertiesService systemPropertiesService,
@@ -90,7 +83,7 @@ public class TransactionProcessorParticipant
       ObservationRegistry observationRegistry, TracerHelper tracerHelper, Tracer tracer,
       List<SenderProtocolStrategy> senderProtocolStrategies,
       ParticipantConfigurationProperties participantConfigurationProperties,
-      IsoMessageProperties isoMessageProperties, ClientProperties clientProperties,
+      IsoMessageProperties isoMessageProperties,
       @Lazy @Qualifier(ISO_TRANSACTION_EXECUTOR) Executor isoTransactionExecutor,
       @Qualifier(ISO_TRANSACTION_BULKHEAD) Semaphore inFlightBulkhead,
       HealthCheckHelper healthCheckHelper) {
@@ -105,7 +98,6 @@ public class TransactionProcessorParticipant
     this.tracerHelper = tracerHelper;
     this.tracer = tracer;
     this.isoMessageProperties = isoMessageProperties;
-    this.clientProperties = clientProperties;
     this.isoTransactionExecutor = isoTransactionExecutor;
     this.inFlightBulkhead = inFlightBulkhead;
     this.healthCheckHelper = healthCheckHelper;
@@ -134,13 +126,8 @@ public class TransactionProcessorParticipant
     }
   }
 
-  @Override
-  public boolean applies(@NotNull IsoMessage isoMessage) {
-    return !MTIS.contains(isoMessage.getType());
-  }
-
-  @Override
-  public boolean onMessage(@NotNull ChannelHandlerContext ctx, @NotNull IsoMessage isoMessage) {
+  public void process(@NotNull ChannelHandlerContext ctx, @NotNull IsoMessage isoMessage,
+      @NotNull InboundMessage inbound) {
     // start observation + manual span on the event loop; do NOT block here
     IsoObservationContext isoContext = tracerHelper.startIsoObservation(isoMessage, observationRegistry);
     Observation observation = isoContext.observation();
@@ -148,32 +135,18 @@ public class TransactionProcessorParticipant
     Map<String, String> mdc = isoContext.mdc();
 
     try (SpanInScope _ = tracer.withSpan(span)) {
-      IsoCategory isoCategory = (IsoCategory) ctx.channel()
-          .attr(AttributeKey.valueOf(CALLBACK_ATTRIBUTE))
-          .get();
+      RequestContext requestContext =
+          RequestContextHelper.create(isoMessage, systemPropertiesService, inbound.category());
 
-      RequestContext requestContext = RequestContextHelper.create(isoMessage, systemPropertiesService, isoCategory);
-
-      // in response-registry mode this inbound message is the response to one of our own
-      // requests — leave it for TransactionResponseParticipant, do not process it as a new txn.
-      // TransactionResponseParticipant starts its own, independent observation for it, so this
-      // one (started at the top of this method) must be stopped here or it leaks — an unstopped
-      // Observation never fires onStop and its Span is never reported.
-      if (IsoFieldHelper.isMTIResponse(isoMessage.getType()) && isResponseRegistryEnabled(requestContext)) {
-        observation.stop();
-        span.end();
-        return true;
-      }
-
-      if (isUnlistedReply(isoMessage, isoCategory)) {
+      if (InboundKind.UNLISTED_REPLY == inbound.kind()) {
         dropUnlistedReply(isoMessage, requestContext, observation, span);
-        return false;
+        return;
       }
 
       Optional<IsoResponseCode> refusal = findRefusal(isoMessage);
       if (refusal.isPresent()) {
         refuse(ctx, isoMessage, requestContext, observation, span, refusal.get());
-        return false;
+        return;
       }
 
       ObservationHelper.createTransactionContext(observation, requestContext.getRrn(), requestContext.getIsoFeatureConstant());
@@ -188,18 +161,9 @@ public class TransactionProcessorParticipant
       log.info(AppLogMessage.message("#Transaction - message with RRN {} received", IsoFields.of(isoMessage).rrn()));
     } catch (RejectedExecutionException rejected) {
       handleRejectedTransaction(ctx, isoMessage, rejected, observation, span);
-      return false;
     } finally {
       tracerHelper.restoreCallerMdc(isoContext);
     }
-
-    return false;
-  }
-
-  // a response MTI that no callback selector claimed
-  private static boolean isUnlistedReply(IsoMessage isoMessage, IsoCategory isoCategory) {
-    return IsoFieldHelper.isMTIResponse(isoMessage.getType())
-        && (isoCategory == null || IsoCategory.EXTERNAL_REQUEST == isoCategory);
   }
 
   // Nothing is written back: the response to a response carries a request MTI (0210 would become
@@ -333,10 +297,4 @@ public class TransactionProcessorParticipant
         .findFirst();
   }
 
-  private boolean isResponseRegistryEnabled(RequestContext requestContext) {
-    // read per message, not snapshotted in the constructor, which runs before the config cache is warm
-    return RegistryType.RESPONSE == clientProperties.getRegistryType()
-        && ConfigGroup.getList(systemPropertiesService, ConfigGroup.REGISTRY_RESPONSE_SELECTOR)
-            .contains(requestContext.getSelector());
-  }
 }

@@ -1,5 +1,6 @@
 package com.nantaaditya.sotres.participant;
 
+import com.nantaaditya.sotres.model.dto.InboundMessage;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -8,19 +9,13 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-import com.nantaaditya.sotres.helper.CorrelationRegistry;
 import com.nantaaditya.sotres.helper.IsoMessageLoggerHelper;
 import com.nantaaditya.sotres.helper.IsoObservationContext;
 import com.nantaaditya.sotres.helper.IsoResponseSender;
 import com.nantaaditya.sotres.helper.TracerHelper;
-import com.nantaaditya.sotres.model.constant.ConfigGroup;
 import com.nantaaditya.sotres.model.constant.IsoCategory;
-import com.nantaaditya.sotres.model.constant.RegistryType;
-import com.nantaaditya.sotres.properties.ClientProperties;
-import com.nantaaditya.sotres.service.internal.SystemPropertiesService;
 import com.solab.iso8583.IsoMessage;
 import com.solab.iso8583.IsoType;
 import com.solab.iso8583.IsoValue;
@@ -28,9 +23,6 @@ import io.micrometer.observation.Observation;
 import io.micrometer.observation.ObservationRegistry;
 import io.micrometer.tracing.Span;
 import io.micrometer.tracing.Tracer;
-import io.netty.channel.Channel;
-import io.netty.channel.ChannelHandlerContext;
-import io.netty.util.Attribute;
 import io.micrometer.observation.tck.TestObservationRegistry;
 import io.micrometer.observation.tck.TestObservationRegistryAssert;
 import com.nantaaditya.sotres.model.constant.ObservationConstant;
@@ -38,8 +30,6 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
-import org.junit.jupiter.params.provider.ValueSource;
-import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -54,10 +44,8 @@ import org.slf4j.MDC;
 @ExtendWith(MockitoExtension.class)
 class TransactionResponseParticipantTest {
 
-  @Mock
-  private SystemPropertiesService systemPropertiesService;
-  @Mock
-  private CorrelationRegistry correlationRegistry;
+  private static final InboundMessage REPLY = InboundMessage.registryReply(IsoCategory.SUCCESS);
+
   @Mock
   private ObservationRegistry observationRegistry;
   @Mock
@@ -73,31 +61,12 @@ class TransactionResponseParticipantTest {
   @Mock
   private Tracer.SpanInScope spanInScope;
   @Mock
-  private ClientProperties clientProperties;
-  @Mock
-  private ChannelHandlerContext ctx;
-  @Mock
-  private Channel channel;
-  @Mock
-  @SuppressWarnings("rawtypes")
-  private Attribute attribute;
-  @Mock
   private IsoMessage msg;
 
   private TransactionResponseParticipant participant;
 
   @BeforeEach
   void setUp() {
-    // production onMessage() reads the callback classification off the channel attribute
-    // (set upstream by IsoCallbackResponseHandler) purely for logging — never null in real Netty.
-    lenient().when(ctx.channel()).thenReturn(channel);
-    lenient().when(channel.attr(any())).thenReturn(attribute);
-
-    lenient().when(systemPropertiesService.getProperty(
-        ConfigGroup.REGISTRY_RESPONSE_SELECTOR,
-        ConfigGroup.REGISTRY_RESPONSE_SELECTOR.getPropertyId()))
-        .thenReturn("21.00-QR");
-
     lenient().when(tracerHelper.startSpan(any(), any())).thenReturn(span);
     lenient().when(tracer.withSpan(span)).thenReturn(spanInScope);
     lenient().when(observationRegistry.isNoop()).thenReturn(true);
@@ -118,22 +87,13 @@ class TransactionResponseParticipantTest {
 
     lenient().when(msg.getField(48)).thenReturn(isoValue("PI02QR"));
     lenient().when(msg.getField(3)).thenReturn(isoValue("000000"));
-    lenient().when(msg.getField(4)).thenReturn(isoValue("100000"));
-    lenient().when(msg.getField(28)).thenReturn(isoValue("C00000000"));
-    lenient().when(msg.getField(49)).thenReturn(isoValue("360"));
     lenient().when(msg.getField(7)).thenReturn(isoValue("0615103045"));
     lenient().when(msg.getField(11)).thenReturn(isoValue("123456"));
     lenient().when(msg.getField(37)).thenReturn(isoValue("000000000001"));
-    lenient().when(msg.hasField(90)).thenReturn(false);
-    lenient().when(systemPropertiesService.getProperty(
-            ConfigGroup.CURRENCY_FRACTIONS,
-            ConfigGroup.CURRENCY_FRACTIONS.getPropertyId()))
-        .thenReturn("360:2");
 
     // executor runs the completion inline
-    participant = new TransactionResponseParticipant(systemPropertiesService, correlationRegistry,
-        observationRegistry, isoMessageLoggerHelper, isoResponseSender, tracerHelper, tracer,
-        clientProperties, Runnable::run);
+    participant = new TransactionResponseParticipant(
+          observationRegistry, isoMessageLoggerHelper, isoResponseSender, tracerHelper, tracer, Runnable::run);
   }
 
   @AfterEach
@@ -144,111 +104,6 @@ class TransactionResponseParticipantTest {
   @SuppressWarnings("unchecked")
   private IsoValue<Object> isoValue(String value) {
     return new IsoValue<>(IsoType.ALPHA, value, value.length());
-  }
-
-  @Nested
-  @DisplayName("applies(IsoMessage)")
-  class Applies {
-
-    @Test
-    @DisplayName("returns true when registry=RESPONSE and selector matches")
-    void applies_responseRegistryAndMatchingSelector_returnsTrue() {
-      when(msg.getType()).thenReturn(528); // 0x0210 → selector "21.00-QR"
-      when(clientProperties.getRegistryType()).thenReturn(RegistryType.RESPONSE);
-
-      assertThat(participant.applies(msg)).isTrue();
-    }
-
-    @Test
-    @DisplayName("ignores a network message without reading any configuration")
-    void applies_networkMessage_readsNoConfiguration() {
-      when(msg.getType()).thenReturn(0x800);
-      lenient().when(systemPropertiesService.getProperty(
-              ConfigGroup.CURRENCY_FRACTIONS, ConfigGroup.CURRENCY_FRACTIONS.getPropertyId()))
-          .thenReturn("360:two");
-
-      assertThat(participant.applies(msg)).isFalse();
-      verifyNoInteractions(systemPropertiesService);
-    }
-
-    @Test
-    @DisplayName("matches on the selector alone, whatever the currency configuration holds")
-    void applies_unreadableCurrencyConfiguration_stillMatches() {
-      when(msg.getType()).thenReturn(0x210);
-      when(clientProperties.getRegistryType()).thenReturn(RegistryType.RESPONSE);
-      lenient().when(systemPropertiesService.getProperty(
-              ConfigGroup.CURRENCY_FRACTIONS, ConfigGroup.CURRENCY_FRACTIONS.getPropertyId()))
-          .thenReturn("360:two");
-
-      assertThat(participant.applies(msg)).isTrue();
-    }
-
-    @Test
-    @DisplayName("returns false when registry=CALLBACK regardless of selector")
-    void applies_callbackRegistry_returnsFalse() {
-      when(msg.getType()).thenReturn(528);
-      when(clientProperties.getRegistryType()).thenReturn(RegistryType.CALLBACK);
-
-      assertThat(participant.applies(msg)).isFalse();
-    }
-
-    @Test
-    @DisplayName("returns false when registry=RESPONSE but selector is not eligible")
-    void applies_responseRegistryButUnlistedSelector_returnsFalse() {
-      when(msg.getType()).thenReturn(0x110); // selector "11.00-QR", not in list
-      when(clientProperties.getRegistryType()).thenReturn(RegistryType.RESPONSE);
-
-      assertThat(participant.applies(msg)).isFalse();
-    }
-
-    @ParameterizedTest
-    @ValueSource(ints = {0x200, 0x420})
-    @DisplayName("returns false for a request MTI even when its selector is listed")
-    void applies_requestWithListedSelector_returnsFalse(int mti) {
-      when(msg.getType()).thenReturn(mti);
-      lenient().when(clientProperties.getRegistryType()).thenReturn(RegistryType.RESPONSE);
-      lenient().when(systemPropertiesService.getProperty(
-              ConfigGroup.REGISTRY_RESPONSE_SELECTOR,
-              ConfigGroup.REGISTRY_RESPONSE_SELECTOR.getPropertyId()))
-          .thenReturn("20.00-QR,42.00-QR");
-
-      assertThat(participant.applies(msg)).isFalse();
-    }
-
-    @Test
-    @DisplayName("returns false for network MTI 0x810")
-    void applies_networkMessage_returnsFalse() {
-      when(msg.getType()).thenReturn(0x810);
-
-      assertThat(participant.applies(msg)).isFalse();
-    }
-  }
-
-  @Nested
-  @DisplayName("onMessage(ChannelHandlerContext, IsoMessage)")
-  class OnMessage {
-
-    @Test
-    @DisplayName("completes the correlation future and returns false")
-    void onMessage_completesCorrelationAndReturnsFalse() {
-      when(correlationRegistry.complete(msg)).thenReturn(IsoCategory.SUCCESS);
-
-      boolean result = participant.onMessage(ctx, msg);
-
-      assertThat(result).isFalse();
-      verify(correlationRegistry).complete(msg);
-    }
-
-    @Test
-    @DisplayName("swallows a completion error and still returns false")
-    void onMessage_completionThrows_returnsFalse() {
-      when(correlationRegistry.complete(msg)).thenThrow(new RuntimeException("boom"));
-
-      boolean result = participant.onMessage(ctx, msg);
-
-      assertThat(result).isFalse();
-      verify(correlationRegistry).complete(msg);
-    }
   }
 
   @Nested
@@ -266,7 +121,7 @@ class TransactionResponseParticipantTest {
 
       Map<String, String> mdcBefore = MDC.getCopyOfContextMap();
 
-      participant.onMessage(ctx, msg);
+      participant.complete(msg, REPLY);
 
       assertThat(MDC.getCopyOfContextMap()).isEqualTo(mdcBefore);
     }
@@ -283,12 +138,11 @@ class TransactionResponseParticipantTest {
         return new IsoObservationContext(Observation.NOOP, span, new HashMap<>(), callerMdc);
       }).when(tracerHelper).startIsoObservation(any(), any());
       TransactionResponseParticipant p = new TransactionResponseParticipant(
-          systemPropertiesService, correlationRegistry, observationRegistry, isoMessageLoggerHelper,
-          isoResponseSender, tracerHelper, tracer, clientProperties, rejectingExecutor);
+          observationRegistry, isoMessageLoggerHelper, isoResponseSender, tracerHelper, tracer, rejectingExecutor);
 
       Map<String, String> mdcBefore = MDC.getCopyOfContextMap();
 
-      p.onMessage(ctx, msg);
+      p.complete(msg, REPLY);
 
       assertThat(MDC.getCopyOfContextMap()).isEqualTo(mdcBefore);
     }
@@ -299,20 +153,17 @@ class TransactionResponseParticipantTest {
   class ExecutorSaturated {
 
     @Test
-    @DisplayName("logs and returns false, but still completes the correlation registry "
-        + "(that fast completion happens before the executor hand-off, independent of it)")
-    void onMessage_executorRejects_returnsFalseButStillCompletes() {
+    @DisplayName("still records the reply it has to drop")
+    void onMessage_executorRejects_stillRecordsTheReply() {
       Executor rejectingExecutor = mock(Executor.class);
       doThrow(new RejectedExecutionException("pool saturated"))
           .when(rejectingExecutor).execute(any());
       TransactionResponseParticipant p = new TransactionResponseParticipant(
-          systemPropertiesService, correlationRegistry, observationRegistry, isoMessageLoggerHelper,
-          isoResponseSender, tracerHelper, tracer, clientProperties, rejectingExecutor);
+          observationRegistry, isoMessageLoggerHelper, isoResponseSender, tracerHelper, tracer, rejectingExecutor);
 
-      boolean result = p.onMessage(ctx, msg);
+      p.complete(msg, REPLY);
 
-      assertThat(result).isFalse();
-      verify(correlationRegistry).complete(msg);
+      verify(isoResponseSender).publishIsoEvent(any(), any(), any(), anyString());
     }
 
     @Test
@@ -323,10 +174,9 @@ class TransactionResponseParticipantTest {
       doThrow(new RejectedExecutionException("pool saturated"))
           .when(rejectingExecutor).execute(any());
       TransactionResponseParticipant p = new TransactionResponseParticipant(
-          systemPropertiesService, correlationRegistry, testRegistry, isoMessageLoggerHelper,
-          isoResponseSender, tracerHelper, tracer, clientProperties, rejectingExecutor);
+          testRegistry, isoMessageLoggerHelper, isoResponseSender, tracerHelper, tracer, rejectingExecutor);
 
-      p.onMessage(ctx, msg);
+      p.complete(msg, REPLY);
 
       TestObservationRegistryAssert.assertThat(testRegistry)
           .hasObservationWithNameEqualTo(ObservationConstant.ISO_MESSAGE.getName())
@@ -344,11 +194,10 @@ class TransactionResponseParticipantTest {
     @DisplayName("a normal completion starts AND stops one iso.message observation")
     void onMessage_completes_stopsIsoMessageObservation() {
       TestObservationRegistry testRegistry = TestObservationRegistry.create();
-      TransactionResponseParticipant p = new TransactionResponseParticipant(systemPropertiesService,
-          correlationRegistry, testRegistry, isoMessageLoggerHelper, isoResponseSender, tracerHelper,
-          tracer, clientProperties, Runnable::run);
+      TransactionResponseParticipant p = new TransactionResponseParticipant(
+          testRegistry, isoMessageLoggerHelper, isoResponseSender, tracerHelper, tracer, Runnable::run);
 
-      p.onMessage(ctx, msg);
+      p.complete(msg, REPLY);
 
       // this is the same assertion EnhancedIsoClientTest makes for its own iso.message
       // observation — proves the two classes' observations are wired the same way.
@@ -362,12 +211,11 @@ class TransactionResponseParticipantTest {
     @DisplayName("negative: a completion failure still stops the iso.message observation, marked as errored")
     void onMessage_completionThrows_stopsIsoMessageObservationAsErrored() {
       TestObservationRegistry testRegistry = TestObservationRegistry.create();
-      TransactionResponseParticipant p = new TransactionResponseParticipant(systemPropertiesService,
-          correlationRegistry, testRegistry, isoMessageLoggerHelper, isoResponseSender, tracerHelper,
-          tracer, clientProperties, Runnable::run);
+      TransactionResponseParticipant p = new TransactionResponseParticipant(
+          testRegistry, isoMessageLoggerHelper, isoResponseSender, tracerHelper, tracer, Runnable::run);
       doThrow(new RuntimeException("boom")).when(isoResponseSender).publishIsoEvent(any(), any(), any(), anyString());
 
-      p.onMessage(ctx, msg);
+      p.complete(msg, REPLY);
 
       // completeResponse's catch(Throwable) tags the observation via ObservationHelper
       // .observeResponse(..., throwable) before stopping it — same error-tagging shape

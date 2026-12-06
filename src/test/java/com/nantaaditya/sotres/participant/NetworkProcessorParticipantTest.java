@@ -72,51 +72,6 @@ class NetworkProcessorParticipantTest {
   }
 
   @Nested
-  @DisplayName("applies(IsoMessage)")
-  class Applies {
-
-    @Test
-    @DisplayName("returns true for MTI 0x800 (network request)")
-    void applies_networkRequest_returnsTrue() {
-      when(msg.getType()).thenReturn(0x800);
-
-      assertThat(participant.applies(msg)).isTrue();
-    }
-
-    @Test
-    @DisplayName("returns true for MTI 0x810 (network response)")
-    void applies_networkResponse_returnsTrue() {
-      when(msg.getType()).thenReturn(0x810);
-
-      assertThat(participant.applies(msg)).isTrue();
-    }
-
-    @Test
-    @DisplayName("returns false for non-network MTI 0x200")
-    void applies_transactionMessage_returnsFalse() {
-      when(msg.getType()).thenReturn(0x200);
-
-      assertThat(participant.applies(msg)).isFalse();
-    }
-  }
-
-  @Nested
-  @DisplayName("onMessage — always returns false")
-  class OnMessageReturnValue {
-
-    @Test
-    @DisplayName("always returns false regardless of NIC")
-    void onMessage_always_returnsFalse() {
-      when(msg.getType()).thenReturn(0x800);
-      when(msg.getField(70)).thenReturn(isoValue("001"));
-
-      boolean result = participant.onMessage(ctx, msg);
-
-      assertThat(result).isFalse();
-    }
-  }
-
-  @Nested
   @DisplayName("handleSignOn — NIC=001")
   class HandleSignOn {
 

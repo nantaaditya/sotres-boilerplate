@@ -1,5 +1,7 @@
 package com.nantaaditya.sotres.participant;
 
+import com.nantaaditya.sotres.helper.IsoFieldHelper;
+import com.nantaaditya.sotres.model.dto.InboundMessage;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -27,13 +29,11 @@ import com.nantaaditya.sotres.model.constant.ManagerConstant;
 import com.nantaaditya.sotres.model.constant.ObservationConstant;
 import com.nantaaditya.sotres.model.constant.OutgoingProtocol;
 import com.nantaaditya.sotres.model.constant.ConfigGroup;
-import com.nantaaditya.sotres.model.constant.RegistryType;
 import com.nantaaditya.sotres.model.dto.ParticipantContext;
 import com.nantaaditya.sotres.model.dto.RequestContext;
 import com.nantaaditya.sotres.model.dto.TransactionException;
 import io.micrometer.observation.tck.TestObservationRegistry;
 import io.micrometer.observation.tck.TestObservationRegistryAssert;
-import com.nantaaditya.sotres.properties.ClientProperties;
 import com.nantaaditya.sotres.properties.IsoMessageProperties;
 import com.nantaaditya.sotres.properties.ParticipantConfigurationProperties;
 import com.nantaaditya.sotres.properties.embedded.ParticipantPoolConfiguration;
@@ -47,9 +47,7 @@ import io.micrometer.observation.ObservationRegistry;
 import io.micrometer.tracing.Span;
 import io.micrometer.tracing.TraceContext;
 import io.micrometer.tracing.Tracer;
-import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandlerContext;
-import io.netty.util.Attribute;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -96,8 +94,6 @@ class TransactionProcessorParticipantTest {
   @Mock
   private IsoMessageProperties isoMessageProperties;
   @Mock
-  private ClientProperties clientProperties;
-  @Mock
   private ParticipantConfigurationProperties participantConfigurationProperties;
   @Mock
   private SenderProtocolStrategy senderProtocolStrategy;
@@ -105,11 +101,6 @@ class TransactionProcessorParticipantTest {
   private IsoMessage msg;
   @Mock
   private ChannelHandlerContext ctx;
-  @Mock
-  private Channel channel;
-  @SuppressWarnings("rawtypes")
-  @Mock
-  private Attribute attr;
   @Mock
   private AbstractTransactionHandler routableHandler;
 
@@ -120,6 +111,22 @@ class TransactionProcessorParticipantTest {
 
   private final HealthCheckHelper healthCheckHelper = new HealthCheckHelper();
 
+  // what the classifier found out about a reply; null means no selector list claimed it
+  private IsoCategory callbackOutcome;
+
+  private void process(TransactionProcessorParticipant target) {
+    target.process(ctx, msg, classified());
+  }
+
+  private InboundMessage classified() {
+    if (!IsoFieldHelper.isMTIResponse(msg.getType())) {
+      return InboundMessage.newRequest();
+    }
+    return callbackOutcome == null || callbackOutcome == IsoCategory.EXTERNAL_REQUEST
+        ? InboundMessage.unlistedReply()
+        : InboundMessage.callbackReply(callbackOutcome);
+  }
+
   @BeforeEach
   void setUp() {
     MDC.put("traceId", "test-trace");
@@ -128,10 +135,6 @@ class TransactionProcessorParticipantTest {
     when(senderProtocolStrategy.getProtocol()).thenReturn(OutgoingProtocol.REST);
     when(participantConfigurationProperties.getPool(ManagerConstant.TRANSACTION)).thenReturn(
         config);
-    lenient().when(systemPropertiesService.getProperty(
-        ConfigGroup.REGISTRY_RESPONSE_SELECTOR,
-        ConfigGroup.REGISTRY_RESPONSE_SELECTOR.getPropertyId()))
-        .thenReturn("21.00-QR");
 
     // tracer chain
     lenient().when(tracerHelper.startSpan(any(), any())).thenReturn(span);
@@ -160,11 +163,6 @@ class TransactionProcessorParticipantTest {
       }
       return null;
     }).when(tracerHelper).restoreCallerMdc(any(com.nantaaditya.sotres.helper.IsoObservationContext.class));
-
-    // channel attribute chain for isoCategory lookup
-    lenient().when(ctx.channel()).thenReturn(channel);
-    lenient().when(channel.attr(any())).thenReturn(attr);
-    lenient().when(attr.get()).thenReturn(null);
 
     // Observation.start() returns NOOP when registry.isNoop() is true
     lenient().when(observationRegistry.isNoop()).thenReturn(true);
@@ -208,7 +206,6 @@ class TransactionProcessorParticipantTest {
         List.of(senderProtocolStrategy),
         participantConfigurationProperties,
         isoMessageProperties,
-        clientProperties,
         executor,
         bulkhead,
         healthCheckHelper
@@ -229,7 +226,6 @@ class TransactionProcessorParticipantTest {
         List.of(senderProtocolStrategy),
         participantConfigurationProperties,
         isoMessageProperties,
-        clientProperties,
         executor,
         bulkhead,
         healthCheckHelper
@@ -244,77 +240,6 @@ class TransactionProcessorParticipantTest {
   @SuppressWarnings("unchecked")
   private IsoValue<Object> isoValue(String value) {
     return new IsoValue<>(IsoType.ALPHA, value, value.length());
-  }
-
-  @Nested
-  @DisplayName("applies(IsoMessage)")
-  class Applies {
-
-    @Test
-    @DisplayName("returns false for MTI 0x800 (network request)")
-    void applies_networkRequest_returnsFalse() {
-      when(msg.getType()).thenReturn(0x800);
-
-      assertThat(participant.applies(msg)).isFalse();
-    }
-
-    @Test
-    @DisplayName("returns false for MTI 0x810 (network response)")
-    void applies_networkResponse_returnsFalse() {
-      when(msg.getType()).thenReturn(0x810);
-
-      assertThat(participant.applies(msg)).isFalse();
-    }
-
-    @Test
-    @DisplayName("returns true for non-network MTI 0x200")
-    void applies_transactionMessage_returnsTrue() {
-      when(msg.getType()).thenReturn(0x200);
-
-      assertThat(participant.applies(msg)).isTrue();
-    }
-  }
-
-  @Nested
-  @DisplayName("onMessage — response registry enabled")
-  class ResponseRegistryEnabled {
-
-    @Test
-    @DisplayName("returns true early when registry=RESPONSE and selector matches, skipping async pipeline")
-    @SuppressWarnings("unchecked")
-    void onMessage_responseRegistryEnabled_returnsTrueWithoutPipeline() {
-      // type=528 (0x0210) → getMTI="0210" → substring(1,3)="21" → selector="21.00-QR"
-      when(msg.getType()).thenReturn(528);
-      when(clientProperties.getRegistryType()).thenReturn(RegistryType.RESPONSE);
-
-      boolean result = participant.onMessage(ctx, msg);
-
-      assertThat(result).isTrue();
-      verify(span).end();
-    }
-  }
-
-  @Nested
-  @DisplayName("onMessage — request on a listed registry selector")
-  class RequestOnRegistrySelector {
-
-    @Test
-    @DisplayName("is processed as a request, not left for the response participant")
-    @SuppressWarnings("unchecked")
-    void request_isNotTakenForAReply() {
-      when(msg.getType()).thenReturn(0x200);
-      lenient().when(clientProperties.getRegistryType()).thenReturn(RegistryType.RESPONSE);
-      lenient().when(systemPropertiesService.getProperty(
-              ConfigGroup.REGISTRY_RESPONSE_SELECTOR,
-              ConfigGroup.REGISTRY_RESPONSE_SELECTOR.getPropertyId()))
-          .thenReturn("20.00-QR");
-
-      boolean result = participant.onMessage(ctx, msg);
-
-      assertThat(result).isFalse();
-      verify(isoResponseSender)
-          .sendResponseWithObservation(any(ParticipantContext.class), eq("92"), isNull());
-    }
   }
 
   @Nested
@@ -333,9 +258,8 @@ class TransactionProcessorParticipantTest {
     void request_isRejected(int mti) {
       when(msg.getType()).thenReturn(mti);
 
-      boolean result = participant.onMessage(ctx, msg);
+      process(participant);
 
-      assertThat(result).isFalse();
       verify(isoResponseSender)
           .sendResponseWithObservation(any(ParticipantContext.class), eq("91"), isNull());
       verify(senderProtocolStrategy, never()).send(any(), any(), any());
@@ -347,7 +271,7 @@ class TransactionProcessorParticipantTest {
     void response_passes() {
       when(msg.getType()).thenReturn(0x210);
 
-      participant.onMessage(ctx, msg);
+      process(participant);
 
       verify(isoResponseSender, never())
           .sendResponseWithObservation(any(ParticipantContext.class), eq("91"), isNull());
@@ -459,7 +383,7 @@ class TransactionProcessorParticipantTest {
     @SuppressWarnings("unchecked")
     void replyWithUnreadableFee_isSentDownstream() {
       when(msg.getType()).thenReturn(0x210);
-      lenient().when(attr.get()).thenReturn(IsoCategory.SUCCESS);
+      callbackOutcome = IsoCategory.SUCCESS;
       IsoValue<Object> fee = isoValue("X00000100");
       lenient().when(msg.getField(28)).thenReturn(fee);
 
@@ -470,7 +394,7 @@ class TransactionProcessorParticipantTest {
       when(routableHandler.getSelectors()).thenReturn(Set.of(selector));
       when(routableHandler.execute(any())).thenAnswer(invocation -> invocation.getArgument(0));
 
-      buildParticipant(List.of(routableHandler), new Semaphore(1)).onMessage(ctx, msg);
+      process(buildParticipant(List.of(routableHandler), new Semaphore(1)));
 
       verify(senderProtocolStrategy).send(any(), any(), any());
       verify(isoResponseSender, never())
@@ -484,16 +408,15 @@ class TransactionProcessorParticipantTest {
       when(msg.getType()).thenReturn(0x210);
       lenient().when(msg.getField(4)).thenReturn(null);
 
-      participant.onMessage(ctx, msg);
+      process(participant);
 
       verify(isoResponseSender, never())
           .sendResponseWithObservation(any(ParticipantContext.class), eq("30"), isNull());
     }
 
     private void assertRejectedAsFormatError() {
-      boolean result = participant.onMessage(ctx, msg);
+      process(participant);
 
-      assertThat(result).isFalse();
       verify(isoResponseSender)
           .sendResponseWithObservation(any(ParticipantContext.class), eq("30"), isNull());
       verify(senderProtocolStrategy, never()).send(any(), any(), any());
@@ -510,13 +433,12 @@ class TransactionProcessorParticipantTest {
     @SuppressWarnings("unchecked")
     void unlistedReply_goesNoFurther(int mti) {
       when(msg.getType()).thenReturn(mti);
-      lenient().when(attr.get()).thenReturn(IsoCategory.EXTERNAL_REQUEST);
+      callbackOutcome = IsoCategory.EXTERNAL_REQUEST;
       String selector = IsoFields.of(msg).selector();
       lenient().when(routableHandler.getSelectors()).thenReturn(Set.of(selector));
 
-      boolean result = buildParticipant(List.of(routableHandler), new Semaphore(1)).onMessage(ctx, msg);
+      process(buildParticipant(List.of(routableHandler), new Semaphore(1)));
 
-      assertThat(result).isFalse();
       verify(routableHandler, never()).execute(any());
       verify(senderProtocolStrategy, never()).send(any(), any(), any());
       verifyNoInteractions(isoResponseSender);
@@ -528,12 +450,12 @@ class TransactionProcessorParticipantTest {
     @SuppressWarnings("unchecked")
     void callbackReply_isForwarded(IsoCategory category) {
       when(msg.getType()).thenReturn(0x210);
-      lenient().when(attr.get()).thenReturn(category);
+      callbackOutcome = category;
       String selector = IsoFields.of(msg).selector();
       when(routableHandler.getSelectors()).thenReturn(Set.of(selector));
       when(routableHandler.execute(any())).thenAnswer(invocation -> invocation.getArgument(0));
 
-      buildParticipant(List.of(routableHandler), new Semaphore(1)).onMessage(ctx, msg);
+      process(buildParticipant(List.of(routableHandler), new Semaphore(1)));
 
       verify(senderProtocolStrategy).send(any(), any(), any());
     }
@@ -550,7 +472,7 @@ class TransactionProcessorParticipantTest {
       // type=512 (0x0200) → selector="20.00-QR", no handler → pipeline runs
       when(msg.getType()).thenReturn(512);
 
-      participant.onMessage(ctx, msg);
+      process(participant);
 
       // transactionHandlers is empty — selectTransactionHandler sends "92" asynchronously
       await()
@@ -559,16 +481,6 @@ class TransactionProcessorParticipantTest {
               .sendResponseWithObservation(any(ParticipantContext.class), eq("92"), isNull()));
     }
 
-    @Test
-    @DisplayName("onMessage returns false when the async pipeline is started")
-    @SuppressWarnings("unchecked")
-    void onMessage_pipelineStarted_returnsFalse() {
-      when(msg.getType()).thenReturn(512);
-
-      boolean result = participant.onMessage(ctx, msg);
-
-      assertThat(result).isFalse();
-    }
   }
 
   @Nested
@@ -584,7 +496,7 @@ class TransactionProcessorParticipantTest {
       TransactionProcessorParticipant p =
           buildParticipant(List.of(routableHandler), new Semaphore(0));
 
-      p.onMessage(ctx, msg);
+      process(p);
 
       verify(isoResponseSender)
           .sendResponseWithObservation(any(ParticipantContext.class), eq("96"), isNull());
@@ -603,7 +515,7 @@ class TransactionProcessorParticipantTest {
       TransactionProcessorParticipant p =
           buildParticipant(List.of(routableHandler), new Semaphore(1));
 
-      p.onMessage(ctx, msg);
+      process(p);
 
       verify(senderProtocolStrategy)
           .handleError(any(ParticipantContext.class), any(TransactionException.class));
@@ -620,7 +532,7 @@ class TransactionProcessorParticipantTest {
       TransactionProcessorParticipant p = buildParticipant(List.of(routableHandler), interrupting);
 
       try {
-        p.onMessage(ctx, msg);
+        process(p);
 
         verify(senderProtocolStrategy)
             .handleError(any(ParticipantContext.class), any(InterruptedException.class));
@@ -654,7 +566,7 @@ class TransactionProcessorParticipantTest {
 
       Map<String, String> mdcBefore = MDC.getCopyOfContextMap();
 
-      p.onMessage(ctx, msg);
+      process(p);
 
       assertThat(MDC.getCopyOfContextMap()).isEqualTo(mdcBefore);
     }
@@ -675,7 +587,7 @@ class TransactionProcessorParticipantTest {
       TransactionProcessorParticipant p =
           buildParticipant(List.of(routableHandler), new Semaphore(1), rejectingExecutor);
 
-      p.onMessage(ctx, msg);
+      process(p);
 
       verify(isoResponseSender).sendResponseWithObservation(
           any(ParticipantContext.class), eq("96"), any(RejectedExecutionException.class));
@@ -689,14 +601,14 @@ class TransactionProcessorParticipantTest {
     @SuppressWarnings("unchecked")
     void onMessage_executorRejectsReply_writesNothing(int mti) {
       when(msg.getType()).thenReturn(mti);
-      when(attr.get()).thenReturn(IsoCategory.SUCCESS);
+      callbackOutcome = IsoCategory.SUCCESS;
       Executor rejectingExecutor = mock(Executor.class);
       doThrow(new RejectedExecutionException("pool saturated"))
           .when(rejectingExecutor).execute(any());
       TransactionProcessorParticipant p =
           buildParticipant(List.of(routableHandler), new Semaphore(1), rejectingExecutor);
 
-      p.onMessage(ctx, msg);
+      process(p);
 
       verify(isoResponseSender, never()).sendResponseWithObservation(any(), any(), any());
     }
@@ -713,7 +625,7 @@ class TransactionProcessorParticipantTest {
       TransactionProcessorParticipant p =
           buildParticipant(List.of(routableHandler), bulkhead, rejectingExecutor);
 
-      p.onMessage(ctx, msg);
+      process(p);
 
       assertThat(bulkhead.availablePermits()).isEqualTo(1);
     }
@@ -738,7 +650,7 @@ class TransactionProcessorParticipantTest {
 
       Map<String, String> mdcBefore = MDC.getCopyOfContextMap();
 
-      p.onMessage(ctx, msg);
+      process(p);
 
       assertThat(MDC.getCopyOfContextMap()).isEqualTo(mdcBefore);
     }
@@ -766,22 +678,6 @@ class TransactionProcessorParticipantTest {
     }
 
     @Test
-    @DisplayName("response-registry-enabled early return")
-    @SuppressWarnings("unchecked")
-    void onMessage_responseRegistryEarlyReturn_stopsObservation() {
-      // type=528 (0x0210) → selector "21.00-QR", matches the stubbed REGISTRY_RESPONSE_SELECTOR
-      when(msg.getType()).thenReturn(528);
-      when(clientProperties.getRegistryType()).thenReturn(RegistryType.RESPONSE);
-      TransactionProcessorParticipant p =
-          buildParticipant(List.of(), new Semaphore(1), Runnable::run, testRegistry);
-
-      boolean result = p.onMessage(ctx, msg);
-
-      assertThat(result).isTrue();
-      assertObservationStoppedExactlyOnce();
-    }
-
-    @Test
     @DisplayName("unknown transaction handler")
     @SuppressWarnings("unchecked")
     void handleTransaction_unknownHandler_stopsObservation() {
@@ -789,7 +685,7 @@ class TransactionProcessorParticipantTest {
       TransactionProcessorParticipant p =
           buildParticipant(List.of(), new Semaphore(1), Runnable::run, testRegistry);
 
-      p.onMessage(ctx, msg);
+      process(p);
 
       assertObservationStoppedExactlyOnce();
     }
@@ -803,7 +699,7 @@ class TransactionProcessorParticipantTest {
       TransactionProcessorParticipant p =
           buildParticipant(List.of(routableHandler), new Semaphore(0), Runnable::run, testRegistry);
 
-      p.onMessage(ctx, msg);
+      process(p);
 
       assertObservationStoppedExactlyOnce();
     }
@@ -820,7 +716,7 @@ class TransactionProcessorParticipantTest {
       TransactionProcessorParticipant p =
           buildParticipant(List.of(routableHandler), new Semaphore(1), Runnable::run, testRegistry);
 
-      p.onMessage(ctx, msg);
+      process(p);
 
       assertObservationStoppedExactlyOnce();
     }
@@ -837,7 +733,7 @@ class TransactionProcessorParticipantTest {
           buildParticipant(List.of(routableHandler), interrupting, Runnable::run, testRegistry);
 
       try {
-        p.onMessage(ctx, msg);
+        process(p);
         assertObservationStoppedExactlyOnce();
       } finally {
         Thread.interrupted();
@@ -855,7 +751,7 @@ class TransactionProcessorParticipantTest {
       TransactionProcessorParticipant p =
           buildParticipant(List.of(routableHandler), new Semaphore(1), rejectingExecutor, testRegistry);
 
-      p.onMessage(ctx, msg);
+      process(p);
 
       assertObservationStoppedExactlyOnce();
     }
@@ -870,7 +766,7 @@ class TransactionProcessorParticipantTest {
       TransactionProcessorParticipant p =
           buildParticipant(List.of(routableHandler), new Semaphore(1), Runnable::run, testRegistry);
 
-      p.onMessage(ctx, msg);
+      process(p);
 
       assertObservationStoppedExactlyOnce();
     }

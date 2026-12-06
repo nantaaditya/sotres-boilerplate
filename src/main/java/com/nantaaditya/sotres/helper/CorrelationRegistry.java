@@ -26,7 +26,7 @@ import org.springframework.stereotype.Component;
  *       on the {@link CompletableFuture} returned by {@link #register(String)} until the reply
  *       arrives or its own bounded {@code get(timeout)} lapses.</li>
  *   <li><b>CALLBACK</b> mode — the caller ignores the future; the reply is delivered
- *       asynchronously by {@code TransactionResponseParticipant} calling {@link #complete}.</li>
+ *       asynchronously by {@code InboundClassifier} calling {@link #complete}.</li>
  * </ul>
  *
  * <p>Two time windows, each a Caffeine cache keyed by correlation id:
@@ -112,9 +112,7 @@ public class CorrelationRegistry {
    * Deliver an inbound response to its waiting future and classify the outcome.
    *
    * <p>Safe to call more than once for the same message: a second call finds the future already
-   * removed and reports {@link IsoCategory#ORPHAN}. Each registry type has one caller:
-   * {@code IsoCallbackResponseHandler} in CALLBACK mode, {@code TransactionResponseParticipant} in
-   * RESPONSE mode.
+   * removed and reports {@link IsoCategory#ORPHAN}. {@code InboundClassifier} is the only caller.
    *
    * @return {@link IsoCategory#SUCCESS} when the response arrived within the real-timeout
    *         window; {@link IsoCategory#LATE_RESPONSE} when that window had lapsed but the

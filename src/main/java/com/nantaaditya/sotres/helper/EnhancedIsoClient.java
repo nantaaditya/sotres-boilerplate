@@ -3,7 +3,6 @@ package com.nantaaditya.sotres.helper;
 import com.github.kpavlov.jreactive8583.ConnectorConfigurer;
 import com.github.kpavlov.jreactive8583.client.ClientConfiguration;
 import com.github.kpavlov.jreactive8583.client.Iso8583Client;
-import com.nantaaditya.sotres.model.constant.IsoCallbackConstant;
 import com.nantaaditya.sotres.model.constant.IsoResponseCode;
 import com.nantaaditya.sotres.model.constant.RegistryType;
 import com.nantaaditya.sotres.model.dto.IsoClientConfigurationRequest;
@@ -28,8 +27,7 @@ import lombok.extern.log4j.Log4j2;
 
 @Log4j2
 public class EnhancedIsoClient
-    extends Iso8583Client<IsoMessage>
-    implements IsoCallbackConstant {
+    extends Iso8583Client<IsoMessage> {
 
   private final CorrelationRegistry correlationRegistry;
   private final IsoResponseSender isoResponseSender;
@@ -54,14 +52,6 @@ public class EnhancedIsoClient
     this.setConfigurer(new ConnectorConfigurer<ClientConfiguration, Bootstrap>() {
       @Override
       public void configurePipeline(ChannelPipeline pipeline, ClientConfiguration configuration) {
-        // Iso8583ChannelInitializer.initChannel() adds the framework's own message-listener
-        // dispatcher (messageHandler -- fans out to TransactionProcessorParticipant et al.) via
-        // addLast BEFORE calling this configurer. addLast here would therefore run this handler
-        // AFTER that dispatcher for every inbound message: TransactionProcessorParticipant would
-        // read CALLBACK_ATTRIBUTE one message too late (stale/empty), never the current message's
-        // real classification. Insert right after the decoder instead, so classification always
-        // happens before any participant sees the message. "iso8583Decoder" is the fixed name
-        // Iso8583ChannelInitializer registers the decoder under.
         // a pipeline is built for every connection attempt, so this sees retries too
         pipeline.addLast("connectionMonitor", clientConfiguration.connectionMonitor().createHandler());
         // The library adds an idle timer only together with its own echo listener, which is off.
@@ -69,17 +59,6 @@ public class EnhancedIsoClient
         ConnectionMonitor monitor = clientConfiguration.connectionMonitor();
         pipeline.addAfter("iso8583Encoder", "idleTimer", monitor.createIdleTimer());
         pipeline.addAfter("idleTimer", "idleEcho", monitor.createIdleHandler());
-
-        pipeline.addAfter("iso8583Decoder", CALLBACK_NAME,
-            // classify the inbound response (success / late / orphan / external) and deliver
-            // it to any waiting CorrelationRegistry future
-            new IsoCallbackResponseHandler(
-                correlationRegistry,
-                clientConfiguration.systemPropertiesService(),
-                clientConfiguration.tracerHelper(),
-                clientConfiguration.clientProperties().getRegistryType()
-            )
-        );
       }
     });
   }
@@ -88,7 +67,7 @@ public class EnhancedIsoClient
    * CALLBACK mode: register the correlation, flush the write, return once the write
    * completes — the caller does <b>not</b> wait for the ISO response. The response is
    * delivered later to the {@link CorrelationRegistry} future by
-   * {@link IsoCallbackResponseHandler}, then handled by {@code TransactionResponseParticipant}.
+   * {@code InboundClassifier}, then handled by {@code TransactionProcessorParticipant}.
    *
    * <p>Must run on a worker (virtual) thread — never the Netty event loop.
    */
