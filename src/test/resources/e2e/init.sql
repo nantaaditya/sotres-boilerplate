@@ -50,6 +50,11 @@ CREATE TABLE IF NOT EXISTS public.event_logs (
     additional_data bytea,
     CONSTRAINT event_logs_pkey PRIMARY KEY (id)
 );
+
+CREATE INDEX IF NOT EXISTS idx_event_logs_created_date
+    ON event_logs(created_date);
+CREATE INDEX IF NOT EXISTS idx_event_logs_request_id
+    ON event_logs(request_id);
 -- ===== seed =====
 -- E2E seed for the reactive-baseline regression harness (Phase 0).
 -- Self-contained: does NOT reuse src/main/resources/dml.sql so the oracle

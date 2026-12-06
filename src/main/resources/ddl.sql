@@ -51,3 +51,9 @@ CREATE TABLE IF NOT EXISTS public.event_logs (
     additional_data bytea,
     CONSTRAINT event_logs_pkey PRIMARY KEY (id)
 );
+
+-- the retention delete filters on created_date; request_id is how an operator finds one request
+CREATE INDEX IF NOT EXISTS idx_event_logs_created_date
+    ON event_logs(created_date);
+CREATE INDEX IF NOT EXISTS idx_event_logs_request_id
+    ON event_logs(request_id);
