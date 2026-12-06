@@ -1,6 +1,5 @@
 package com.nantaaditya.sotres.participant;
 
-import com.nantaaditya.sotres.helper.IsoFieldHelper;
 import com.nantaaditya.sotres.model.dto.InboundMessage;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -111,20 +110,11 @@ class TransactionProcessorParticipantTest {
 
   private final HealthCheckHelper healthCheckHelper = new HealthCheckHelper();
 
-  // what the classifier found out about a reply; null means no selector list claimed it
-  private IsoCategory callbackOutcome;
+  // what the classifier found; tests about replies set it
+  private InboundMessage inbound = InboundMessage.newRequest();
 
   private void process(TransactionProcessorParticipant target) {
-    target.process(ctx, msg, classified());
-  }
-
-  private InboundMessage classified() {
-    if (!IsoFieldHelper.isMTIResponse(msg.getType())) {
-      return InboundMessage.newRequest();
-    }
-    return callbackOutcome == null || callbackOutcome == IsoCategory.EXTERNAL_REQUEST
-        ? InboundMessage.unlistedReply()
-        : InboundMessage.callbackReply(callbackOutcome);
+    target.process(ctx, msg, inbound);
   }
 
   @BeforeEach
@@ -269,6 +259,7 @@ class TransactionProcessorParticipantTest {
     @DisplayName("a response still passes")
     @SuppressWarnings("unchecked")
     void response_passes() {
+      inbound = InboundMessage.callbackReply(IsoCategory.SUCCESS);
       when(msg.getType()).thenReturn(0x210);
 
       process(participant);
@@ -383,7 +374,7 @@ class TransactionProcessorParticipantTest {
     @SuppressWarnings("unchecked")
     void replyWithUnreadableFee_isSentDownstream() {
       when(msg.getType()).thenReturn(0x210);
-      callbackOutcome = IsoCategory.SUCCESS;
+      inbound = InboundMessage.callbackReply(IsoCategory.SUCCESS);
       IsoValue<Object> fee = isoValue("X00000100");
       lenient().when(msg.getField(28)).thenReturn(fee);
 
@@ -405,6 +396,7 @@ class TransactionProcessorParticipantTest {
     @DisplayName("a reply is never answered, however incomplete")
     @SuppressWarnings("unchecked")
     void incompleteReply_isNotRejected() {
+      inbound = InboundMessage.callbackReply(IsoCategory.SUCCESS);
       when(msg.getType()).thenReturn(0x210);
       lenient().when(msg.getField(4)).thenReturn(null);
 
@@ -424,6 +416,50 @@ class TransactionProcessorParticipantTest {
   }
 
   @Nested
+  @DisplayName("onMessage — unreadable currency configuration")
+  class UnreadableCurrencyConfiguration {
+
+    private final TestObservationRegistry registry = TestObservationRegistry.create();
+
+    @BeforeEach
+    void breakConfiguration() {
+      lenient().when(systemPropertiesService.getProperty(
+              ConfigGroup.CURRENCY_FRACTIONS, ConfigGroup.CURRENCY_FRACTIONS.getPropertyId()))
+          .thenReturn("360:two");
+    }
+
+    @Test
+    @DisplayName("a request ends in handleError with its observation stopped")
+    @SuppressWarnings("unchecked")
+    void request_endsInHandleError() {
+      when(msg.getType()).thenReturn(0x200);
+
+      process(buildParticipant(List.of(routableHandler), new Semaphore(1), Runnable::run, registry));
+
+      verify(senderProtocolStrategy).handleError(any(ParticipantContext.class), any(NumberFormatException.class));
+      TestObservationRegistryAssert.assertThat(registry)
+          .hasObservationWithNameEqualTo(ObservationConstant.ISO_MESSAGE.getName())
+          .that()
+          .hasBeenStopped();
+    }
+
+    @Test
+    @DisplayName("an unlisted reply is still recorded and dropped")
+    void unlistedReply_isStillDropped() {
+      when(msg.getType()).thenReturn(0x210);
+      inbound = InboundMessage.unlistedReply();
+
+      process(buildParticipant(List.of(), new Semaphore(1), Runnable::run, registry));
+
+      TestObservationRegistryAssert.assertThat(registry)
+          .hasObservationWithNameEqualTo(ObservationConstant.ISO_MESSAGE.getName())
+          .that()
+          .hasBeenStopped()
+          .hasLowCardinalityKeyValue("responseCode", "92");
+    }
+  }
+
+  @Nested
   @DisplayName("onMessage — unlisted reply")
   class UnlistedReply {
 
@@ -433,7 +469,7 @@ class TransactionProcessorParticipantTest {
     @SuppressWarnings("unchecked")
     void unlistedReply_goesNoFurther(int mti) {
       when(msg.getType()).thenReturn(mti);
-      callbackOutcome = IsoCategory.EXTERNAL_REQUEST;
+      inbound = InboundMessage.unlistedReply();
       String selector = IsoFields.of(msg).selector();
       lenient().when(routableHandler.getSelectors()).thenReturn(Set.of(selector));
 
@@ -450,7 +486,7 @@ class TransactionProcessorParticipantTest {
     @SuppressWarnings("unchecked")
     void callbackReply_isForwarded(IsoCategory category) {
       when(msg.getType()).thenReturn(0x210);
-      callbackOutcome = category;
+      inbound = InboundMessage.callbackReply(category);
       String selector = IsoFields.of(msg).selector();
       when(routableHandler.getSelectors()).thenReturn(Set.of(selector));
       when(routableHandler.execute(any())).thenAnswer(invocation -> invocation.getArgument(0));
@@ -601,7 +637,7 @@ class TransactionProcessorParticipantTest {
     @SuppressWarnings("unchecked")
     void onMessage_executorRejectsReply_writesNothing(int mti) {
       when(msg.getType()).thenReturn(mti);
-      callbackOutcome = IsoCategory.SUCCESS;
+      inbound = InboundMessage.callbackReply(IsoCategory.SUCCESS);
       Executor rejectingExecutor = mock(Executor.class);
       doThrow(new RejectedExecutionException("pool saturated"))
           .when(rejectingExecutor).execute(any());

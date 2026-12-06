@@ -45,11 +45,11 @@ import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
 
 /**
- * {@code onMessage} runs on the Netty event loop and must never block. It hands the transaction
+ * {@code process} runs on the ISO client's message thread and must never block. It hands the transaction
  * off to {@link #ISO_TRANSACTION_EXECUTOR} immediately; the executor's {@code apps.async
  * .configurations.isoTransaction.rejection-policy} MUST stay {@code ABORT} (see
  * {@link com.nantaaditya.sotres.properties.embedded.AsyncConfiguration}) — {@code CALLER_RUNS}
- * would run a full transaction (JSLT + JDBC + outbound REST) on the event loop itself once the
+ * would run a full transaction (JSLT + JDBC + outbound REST) on the message thread itself once the
  * pool saturates, stalling every ISO8583 connection sharing it. A rejection here is treated as a
  * normal, non-blocking shed (a request is answered DE39=96, a reply is dropped), not an error.
  */
@@ -128,37 +128,35 @@ public class TransactionProcessorParticipant {
 
   public void process(@NotNull ChannelHandlerContext ctx, @NotNull IsoMessage isoMessage,
       @NotNull InboundMessage inbound) {
-    // start observation + manual span on the event loop; do NOT block here
+    // start observation + manual span on the ISO client's message thread; do NOT block here
     IsoObservationContext isoContext = tracerHelper.startIsoObservation(isoMessage, observationRegistry);
     Observation observation = isoContext.observation();
     Span span = isoContext.span();
     Map<String, String> mdc = isoContext.mdc();
 
     try (SpanInScope _ = tracer.withSpan(span)) {
-      RequestContext requestContext =
-          RequestContextHelper.create(isoMessage, systemPropertiesService, inbound.category());
-
       if (InboundKind.UNLISTED_REPLY == inbound.kind()) {
-        dropUnlistedReply(isoMessage, requestContext, observation, span);
+        dropUnlistedReply(isoMessage, observation, span);
         return;
       }
 
       Optional<IsoResponseCode> refusal = findRefusal(isoMessage);
       if (refusal.isPresent()) {
-        refuse(ctx, isoMessage, requestContext, observation, span, refusal.get());
+        refuse(ctx, isoMessage, observation, span, refusal.get());
         return;
       }
 
-      ObservationHelper.createTransactionContext(observation, requestContext.getRrn(), requestContext.getIsoFeatureConstant());
+      IsoFields fields = IsoFields.of(isoMessage);
+      ObservationHelper.createTransactionContext(observation, fields.rrn(), fields.isoFeature());
       isoResponseSender.publishIsoEvent(observation, isoMessage, IsoResponseSender.ISO_REQUEST_EVENT, IsoMessageLoggerHelper.INCOMING_ISO);
 
-      // hand the transaction off the Netty event loop onto a (virtual) worker thread
-      isoTransactionExecutor.execute(() -> handleTransaction(ctx, isoMessage, requestContext, observation, span, mdc));
+      // hand the transaction off to a (virtual) worker thread
+      isoTransactionExecutor.execute(() -> handleTransaction(ctx, isoMessage, inbound, observation, span, mdc));
 
       // logged here, still inside the span scope -- logging after the try block runs after
       // restoreCallerMdc() below has already wiped trace_id/span_id from MDC back to the
       // caller's pre-message state, so it would always log with a null trace/span context.
-      log.info(AppLogMessage.message("#Transaction - message with RRN {} received", IsoFields.of(isoMessage).rrn()));
+      log.info(AppLogMessage.message("#Transaction - message with RRN {} received", fields.rrn()));
     } catch (RejectedExecutionException rejected) {
       handleRejectedTransaction(ctx, isoMessage, rejected, observation, span);
     } finally {
@@ -168,15 +166,14 @@ public class TransactionProcessorParticipant {
 
   // Nothing is written back: the response to a response carries a request MTI (0210 would become
   // the advice 0220). The code only marks the log and the observation.
-  private void dropUnlistedReply(IsoMessage isoMessage, RequestContext requestContext,
-      Observation observation, Span span) {
+  private void dropUnlistedReply(IsoMessage isoMessage, Observation observation, Span span) {
 
+    IsoFields fields = IsoFields.of(isoMessage);
     String code = IsoResponseCode.UNABLE_TO_ROUTE_TRANSACTION.getCode();
     log.error(AppLogMessage.message("#Transaction - unregistered reply {} with RRN {} dropped [{}]",
-        requestContext.getSelector(), requestContext.getRrn(), code));
+        fields.selector(), fields.rrn(), code));
     isoMessageLoggerHelper.logIsoMessage(isoMessage, IsoMessageLoggerHelper.INCOMING_ISO);
-    ObservationHelper.createTransactionContext(observation, requestContext.getRrn(),
-        requestContext.getIsoFeatureConstant());
+    ObservationHelper.createTransactionContext(observation, fields.rrn(), fields.isoFeature());
     ObservationHelper.observeResponse(observation, code, null);
     observation.stop();
     span.end();
@@ -198,20 +195,20 @@ public class TransactionProcessorParticipant {
   }
 
   private void refuse(ChannelHandlerContext ctx, IsoMessage isoMessage,
-      RequestContext requestContext, Observation observation, Span span, IsoResponseCode code) {
+      Observation observation, Span span, IsoResponseCode code) {
 
     log.warn(AppLogMessage.message("#Transaction - refusing RRN {} with {}",
         IsoFields.of(isoMessage).rrn(), code));
     isoMessageLoggerHelper.logIsoMessage(isoMessage, IsoMessageLoggerHelper.INCOMING_ISO);
     ParticipantContext participantContext = new ParticipantContext();
-    participantContext.onUpdate(ctx, isoMessage, null, requestContext, observation);
+    participantContext.onUpdate(ctx, isoMessage, null, null, observation);
     isoResponseSender.sendResponseWithObservation(participantContext, code.getCode(), null);
     observation.stop();
     span.end();
   }
 
   private void handleTransaction(ChannelHandlerContext ctx, IsoMessage isoMessage,
-      RequestContext requestContext, Observation observation, Span span, Map<String, String> mdc) {
+      InboundMessage inbound, Observation observation, Span span, Map<String, String> mdc) {
 
     ParticipantContext participantContext = new ParticipantContext();
     boolean acquired = false;
@@ -226,6 +223,12 @@ public class TransactionProcessorParticipant {
         Observation.Scope _ = observation.openScope()) {
 
       isoMessageLoggerHelper.logIsoMessage(isoMessage, IsoMessageLoggerHelper.INCOMING_ISO);
+
+      // built here, not on the message thread: it reads configuration that can be unreadable, and
+      // from here on a failure reaches handleError like any other
+      participantContext.onUpdate(ctx, isoMessage, null, null, observation);
+      RequestContext requestContext =
+          RequestContextHelper.create(isoMessage, systemPropertiesService, inbound.category());
 
       Optional<AbstractTransactionHandler> maybeHandler = findTransactionHandler(requestContext);
 
@@ -271,7 +274,7 @@ public class TransactionProcessorParticipant {
     }
   }
 
-  // executor pool + queue saturated — shed here, on the event loop, rather than let
+  // executor pool + queue saturated — shed here, on the message thread, rather than let
   // CallerRunsPolicy (or any blocking fallback) run the transaction on this thread
   private void handleRejectedTransaction(ChannelHandlerContext ctx, IsoMessage isoMessage,
       RejectedExecutionException rejected, Observation observation, Span span) {
