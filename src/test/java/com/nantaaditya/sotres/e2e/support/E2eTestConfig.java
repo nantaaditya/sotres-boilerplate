@@ -18,6 +18,7 @@ public class E2eTestConfig {
   public static final String SELECTOR_JSLT = "20.97-E001";
   public static final String SELECTOR_PASSTHROUGH = "20.98-E002";
   public static final String SELECTOR_DEAD_LETTER = "20.96-E003";
+  public static final String SELECTOR_REPLY = "21.98-E777";
 
   @Bean
   AbstractTransactionHandler e2ePassThroughHandler() {
@@ -28,7 +29,7 @@ public class E2eTestConfig {
 
     @Override
     public Set<String> getSelectors() {
-      return Set.of(SELECTOR_JSLT, SELECTOR_PASSTHROUGH, SELECTOR_DEAD_LETTER);
+      return Set.of(SELECTOR_JSLT, SELECTOR_PASSTHROUGH, SELECTOR_DEAD_LETTER, SELECTOR_REPLY);
     }
 
     @Override
