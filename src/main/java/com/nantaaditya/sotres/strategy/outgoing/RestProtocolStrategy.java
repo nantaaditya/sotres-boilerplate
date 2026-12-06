@@ -82,7 +82,8 @@ public class RestProtocolStrategy implements SenderProtocolStrategy {
   @Override
   public void handleResponse(ParticipantContext ctx) {
     ResponseContext response = ctx.getResponseContext();
-    log.debug(AppLogMessage.message("#Transaction - response from external").additionalData(response));
+    log.debug(AppLogMessage.message("#Transaction - response from external, code {}",
+        response == null ? null : response.getResponseCode()));
 
     try {
       if (response == null) {
@@ -157,11 +158,11 @@ public class RestProtocolStrategy implements SenderProtocolStrategy {
   }
 
   private String mappingResponseCode(String responseCode) {
-    Map<String, String> responseCodeMapping = ConfigGroup.getMap(systemPropertiesService, ConfigGroup.RESPONSE_MAPPING);
-    if (responseCodeMapping == null || responseCodeMapping.isEmpty()) {
+    if (responseCode == null || responseCode.isBlank()) {
       return IsoResponseCode.SYSTEM_MALFUNCTION.getCode();
     }
-    return responseCodeMapping.getOrDefault(responseCode, IsoResponseCode.SYSTEM_MALFUNCTION.getCode());
+    Map<String, String> responseCodeMapping = ConfigGroup.getMap(systemPropertiesService, ConfigGroup.RESPONSE_MAPPING);
+    return responseCodeMapping == null ? responseCode : responseCodeMapping.getOrDefault(responseCode, responseCode);
   }
 
   private TransactionException translateError(RequestContext requestContext, Throwable throwable) {

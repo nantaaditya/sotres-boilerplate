@@ -127,7 +127,7 @@ class RestProtocolStrategyTest {
 
     strategy.handleResponse(participantCtx);
 
-    verify(isoResponseSender).sendResponseWithObservation(eq(participantCtx), eq("96"), isNull(),
+    verify(isoResponseSender).sendResponseWithObservation(eq(participantCtx), eq("00"), isNull(),
         any(Consumer.class));
     verify(observation, never()).stop();
   }
@@ -154,6 +154,52 @@ class RestProtocolStrategyTest {
         .thenReturn("68");
     when(participantCtx.getResponseContext()).thenReturn(responseContext);
     when(responseContext.getResponseCode()).thenReturn("00");
+
+    strategy.handleResponse(participantCtx);
+
+    verify(isoResponseSender).sendResponseWithObservation(eq(participantCtx), eq("00"), isNull(),
+        any(Consumer.class));
+  }
+
+  @Test
+  @DisplayName("handleResponse translates an issuer code that is in the mapping")
+  void handleResponse_withMappedIssuerCode_sendsMappedCode() {
+    when(systemPropertiesService.getProperty(ConfigGroup.SILENT_RESPONSE_CODE, "silent_codes"))
+        .thenReturn(null);
+    when(systemPropertiesService.getProperty(ConfigGroup.RESPONSE_MAPPING, "incoming_outgoing_mapping"))
+        .thenReturn("55:51");
+    when(participantCtx.getResponseContext()).thenReturn(responseContext);
+    when(responseContext.getResponseCode()).thenReturn("55");
+
+    strategy.handleResponse(participantCtx);
+
+    verify(isoResponseSender).sendResponseWithObservation(eq(participantCtx), eq("51"), isNull(),
+        any(Consumer.class));
+  }
+
+  @Test
+  @DisplayName("handleResponse passes an issuer code that is not in the mapping through")
+  void handleResponse_withUnmappedIssuerCode_passesItThrough() {
+    when(systemPropertiesService.getProperty(ConfigGroup.SILENT_RESPONSE_CODE, "silent_codes"))
+        .thenReturn(null);
+    when(systemPropertiesService.getProperty(ConfigGroup.RESPONSE_MAPPING, "incoming_outgoing_mapping"))
+        .thenReturn("55:51");
+    when(participantCtx.getResponseContext()).thenReturn(responseContext);
+    when(responseContext.getResponseCode()).thenReturn("05");
+
+    strategy.handleResponse(participantCtx);
+
+    verify(isoResponseSender).sendResponseWithObservation(eq(participantCtx), eq("05"), isNull(),
+        any(Consumer.class));
+  }
+
+  @Test
+  @DisplayName("handleResponse answers 96 when the issuer sent no code")
+  void handleResponse_withoutIssuerCode_answersMalfunction() {
+    when(systemPropertiesService.getProperty(ConfigGroup.SILENT_RESPONSE_CODE, "silent_codes"))
+        .thenReturn(null);
+    when(participantCtx.getResponseContext()).thenReturn(responseContext);
+    when(responseContext.getResponseCode()).thenReturn(null);
 
     strategy.handleResponse(participantCtx);
 

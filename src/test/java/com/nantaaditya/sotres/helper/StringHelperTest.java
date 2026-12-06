@@ -81,6 +81,14 @@ class StringHelperTest {
     }
 
     @Test
+    @DisplayName("skips an entry without a column delimiter and keeps the others")
+    void toCollection_entryWithoutDelimiter_isSkipped() {
+      Map<String, String> result = StringHelper.toCollection("k1:v1,bad,k2:v2", ",", ":",
+          HashMap.class);
+      assertThat(result).containsOnlyKeys("k1", "k2");
+    }
+
+    @Test
     @DisplayName("returns empty map for empty input string")
     void toCollection_emptyInput_returnsEmptyMap() {
       Map<String, String> result = StringHelper.toCollection("", ",", ":", HashMap.class);

@@ -55,7 +55,12 @@ public class StringHelper {
           new StringTokenizer(fields) : new StringTokenizer(fields, rowDelimiter);
 
       while (tokenizer.hasMoreTokens()) {
-        String [] pair = tokenizer.nextToken().trim().split(columnDelimiter);
+        String entry = tokenizer.nextToken().trim();
+        String[] pair = entry.split(columnDelimiter, 2);
+        if (pair.length < 2) {
+          log.warn(AppLogMessage.message("#Converter - skipping entry without a column delimiter: {}", entry));
+          continue;
+        }
         maps.put(pair[0], pair[1]);
       }
       return maps;
