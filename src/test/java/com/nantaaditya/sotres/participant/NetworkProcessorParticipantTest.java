@@ -61,6 +61,39 @@ class NetworkProcessorParticipantTest {
   }
 
   @Test
+  @DisplayName("0x800 request with an unsupported NIC is refused with 12")
+  void unsupportedNic_request_isRefused() {
+    when(msg.getType()).thenReturn(0x800);
+    when(msg.getField(70)).thenReturn(isoValue("161"));
+
+    participant.onMessage(ctx, msg);
+
+    verify(isoResponseSender).sendResponse(ctx, msg, "12");
+  }
+
+  @Test
+  @DisplayName("0x800 request without a NIC is refused with 12")
+  void missingNic_request_isRefused() {
+    when(msg.getType()).thenReturn(0x800);
+
+    participant.onMessage(ctx, msg);
+
+    verify(isoResponseSender).sendResponse(ctx, msg, "12");
+  }
+
+  @Test
+  @DisplayName("0x810 response with an unsupported NIC is never answered")
+  void unsupportedNic_response_isNotAnswered() {
+    when(msg.getType()).thenReturn(0x810);
+    when(msg.getField(70)).thenReturn(isoValue("161"));
+
+    participant.onMessage(ctx, msg);
+
+    verify(isoResponseSender, never()).sendResponse(any(ChannelHandlerContext.class),
+        any(IsoMessage.class), any(String.class));
+  }
+
+  @Test
   @DisplayName("unknown NIC value: no handler invoked, returns false")
   void onMessage_unknownNic_noHandlerInvoked() {
     participant.onMessage(ctx, msg);

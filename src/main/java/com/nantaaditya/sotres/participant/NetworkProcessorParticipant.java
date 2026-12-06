@@ -46,6 +46,9 @@ public class NetworkProcessorParticipant {
       acknowledge(channelHandlerContext, isoMessage, "echo");
     } else if (StringUtils.equals(nic, NetworkInformationCode.CUTOVER.getCode())) {
       acknowledge(channelHandlerContext, isoMessage, "cut over");
+    } else if (isoMessage.getType() == IsoFieldHelper.NETWORK_REQUEST_MTI) {
+      log.warn(AppLogMessage.message("#Network - unsupported network management code {}, refusing", nic));
+      isoResponseSender.sendResponse(channelHandlerContext, isoMessage, IsoResponseCode.INVALID_TRANSACTION.getCode());
     }
   }
 
