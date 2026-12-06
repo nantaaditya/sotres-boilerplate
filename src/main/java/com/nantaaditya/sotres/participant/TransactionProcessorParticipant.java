@@ -129,16 +129,19 @@ public class TransactionProcessorParticipant {
     Observation observation = isoContext.observation();
     Span span = isoContext.span();
     Map<String, String> mdc = isoContext.mdc();
-    boolean handedOff = false;
+    // once true, someone else ends the observation and the span and may already have answered
+    boolean handedOver = false;
 
     try (SpanInScope _ = tracer.withSpan(span)) {
       if (InboundKind.UNLISTED_REPLY == inbound.kind()) {
+        handedOver = true;
         dropUnlistedReply(isoMessage, observation, span);
         return;
       }
 
       Optional<IsoResponseCode> refusal = findRefusal(isoMessage);
       if (refusal.isPresent()) {
+        handedOver = true;
         refuse(ctx, isoMessage, observation, span, refusal.get());
         return;
       }
@@ -148,16 +151,15 @@ public class TransactionProcessorParticipant {
       isoResponseSender.publishIsoEvent(observation, isoMessage, IsoResponseSender.ISO_REQUEST_EVENT, IsoMessageLoggerHelper.INCOMING_ISO);
 
       isoTransactionExecutor.execute(() -> handleTransaction(ctx, isoMessage, inbound, observation, span, mdc));
-      handedOff = true;
+      handedOver = true;
 
       // logged inside the span scope: after the finally block the trace ids are gone from MDC
       log.info(AppLogMessage.message("#Transaction - message with RRN {} received", fields.rrn()));
     } catch (RejectedExecutionException rejected) {
       shed(ctx, isoMessage, rejected, "executor saturated", observation, span);
     } catch (RuntimeException failure) {
-      if (handedOff) {
-        // the transaction now owns the observation and the span
-        log.error(AppLogMessage.message("#Transaction - failed after hand-off").error(failure));
+      if (handedOver) {
+        log.error(AppLogMessage.message("#Transaction - failed after the message was handed over").error(failure));
       } else {
         shed(ctx, isoMessage, failure, "unexpected failure before hand-off", observation, span);
       }
@@ -169,15 +171,18 @@ public class TransactionProcessorParticipant {
   // a response is never answered: the code only marks the log and the observation
   private void dropUnlistedReply(IsoMessage isoMessage, Observation observation, Span span) {
 
-    IsoFields fields = IsoFields.of(isoMessage);
-    String code = IsoResponseCode.UNABLE_TO_ROUTE_TRANSACTION.getCode();
-    log.error(AppLogMessage.message("#Transaction - unregistered reply {} with RRN {} dropped [{}]",
-        fields.selector(), fields.rrn(), code));
-    isoMessageLoggerHelper.logIsoMessage(isoMessage, IsoMessageLoggerHelper.INCOMING_ISO);
-    ObservationHelper.createTransactionContext(observation, fields.rrn(), fields.isoFeature());
-    ObservationHelper.observeResponse(observation, code, null);
-    observation.stop();
-    span.end();
+    try {
+      IsoFields fields = IsoFields.of(isoMessage);
+      String code = IsoResponseCode.UNABLE_TO_ROUTE_TRANSACTION.getCode();
+      log.error(AppLogMessage.message("#Transaction - unregistered reply {} with RRN {} dropped [{}]",
+          fields.selector(), fields.rrn(), code));
+      isoMessageLoggerHelper.logIsoMessage(isoMessage, IsoMessageLoggerHelper.INCOMING_ISO);
+      ObservationHelper.createTransactionContext(observation, fields.rrn(), fields.isoFeature());
+      ObservationHelper.observeResponse(observation, code, null);
+    } finally {
+      observation.stop();
+      span.end();
+    }
   }
 
   // only requests are refused: replies still pass, what we sent may already have been processed
@@ -198,14 +203,17 @@ public class TransactionProcessorParticipant {
   private void refuse(ChannelHandlerContext ctx, IsoMessage isoMessage,
       Observation observation, Span span, IsoResponseCode code) {
 
-    log.warn(AppLogMessage.message("#Transaction - refusing RRN {} with {}",
-        IsoFields.of(isoMessage).rrn(), code));
-    isoMessageLoggerHelper.logIsoMessage(isoMessage, IsoMessageLoggerHelper.INCOMING_ISO);
-    ParticipantContext participantContext = new ParticipantContext();
-    participantContext.onUpdate(ctx, isoMessage, null, null, observation);
-    isoResponseSender.sendResponseWithObservation(participantContext, code.getCode(), null);
-    observation.stop();
-    span.end();
+    try {
+      log.warn(AppLogMessage.message("#Transaction - refusing RRN {} with {}",
+          IsoFields.of(isoMessage).rrn(), code));
+      isoMessageLoggerHelper.logIsoMessage(isoMessage, IsoMessageLoggerHelper.INCOMING_ISO);
+      ParticipantContext participantContext = new ParticipantContext();
+      participantContext.onUpdate(ctx, isoMessage, null, null, observation);
+      isoResponseSender.sendResponseWithObservation(participantContext, code.getCode(), null);
+    } finally {
+      observation.stop();
+      span.end();
+    }
   }
 
   private void handleTransaction(ChannelHandlerContext ctx, IsoMessage isoMessage,
@@ -276,23 +284,38 @@ public class TransactionProcessorParticipant {
     }
   }
 
-  // the transaction never started: answer on the message thread instead of running it there
+  // the transaction never started: answer on the message thread instead of running it there.
+  // Never throws: the message may be the very reason it never started, and the observation and
+  // the span must end either way.
   private void shed(ChannelHandlerContext ctx, IsoMessage isoMessage, RuntimeException cause,
       String reason, Observation observation, Span span) {
 
-    log.error(AppLogMessage.message("#Transaction - {}, shedding RRN {}", reason,
-        IsoFields.of(isoMessage).rrn()).error(cause));
-    // only a request has someone waiting for an answer; a reply is dropped
-    if (IsoFieldHelper.isMTIRequest(isoMessage.getType())) {
-      ParticipantContext participantContext = new ParticipantContext();
-      participantContext.onUpdate(ctx, isoMessage, null, null, observation);
-      isoResponseSender.sendResponseWithObservation(
-          participantContext, IsoResponseCode.SYSTEM_MALFUNCTION.getCode(), cause);
-    } else {
-      observation.error(cause);
+    try {
+      log.error(AppLogMessage.message("#Transaction - {}, shedding RRN {}", reason,
+          readableRrn(isoMessage)).error(cause));
+      // only a request has someone waiting for an answer; a reply is dropped
+      if (IsoFieldHelper.isMTIRequest(isoMessage.getType())) {
+        ParticipantContext participantContext = new ParticipantContext();
+        participantContext.onUpdate(ctx, isoMessage, null, null, observation);
+        isoResponseSender.sendResponseWithObservation(
+            participantContext, IsoResponseCode.SYSTEM_MALFUNCTION.getCode(), cause);
+      } else {
+        observation.error(cause);
+      }
+    } catch (RuntimeException failure) {
+      log.error(AppLogMessage.message("#Transaction - shedding failed").error(failure));
+    } finally {
+      observation.stop();
+      span.end();
     }
-    observation.stop();
-    span.end();
+  }
+
+  private static String readableRrn(IsoMessage isoMessage) {
+    try {
+      return IsoFields.of(isoMessage).rrn();
+    } catch (RuntimeException unreadable) {
+      return "unreadable";
+    }
   }
 
   private Optional<AbstractTransactionHandler> findTransactionHandler(RequestContext requestContext) {
