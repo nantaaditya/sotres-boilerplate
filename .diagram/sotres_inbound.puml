@@ -3,56 +3,79 @@ autonumber
 title Inbound ISO 8583 transaction -> downstream REST -> ISO 8583 reply
 
 participant "ISO Switch" as Switch
-participant "ISO client\nmessage thread" as Netty
 participant InboundDispatcher as Dispatcher
 participant "TransactionProcessor-\nParticipant" as TPP
+participant TransactionLifecycle as Lifecycle
+participant TransactionReplyPolicy as Policy
 participant "AbstractTransaction-\nHandler" as Handler
 participant "SenderProtocolStrategy\n(RestProtocolStrategy)" as Strategy
 participant TransactionClient as Client
 participant JsltTransformationHelper as Jslt
 participant "Downstream REST API" as REST
+participant IsoResponseSender as Sender
 
-Switch -> Netty: 0200 authorization
-Netty -> Dispatcher: onMessage()
+Switch -> Dispatcher: 0200 authorization\n(ISO client message thread)
 Dispatcher -> Dispatcher: InboundClassifier.classify() -> NEW_REQUEST
 Dispatcher -> TPP: process(ctx, msg, inbound)
-TPP -> TPP: start Observation/Span
-alt not signed on
-  TPP -> Switch: writeAndFlush 0210 DE39=91 (LINK_DOWN)\nnothing is processed
+TPP -> Lifecycle: run(msg, transaction)
+Lifecycle -> Lifecycle: start Observation/Span
+Lifecycle -> TPP: intake()
+TPP -> Policy: refusalFor(msg)
+alt not signed on, or malformed request
+  Lifecycle -> TPP: refuse
+  TPP -> Policy: refuse(ctx, 91 or 30)
+  Policy -> Sender: answer
+  Sender -> Switch: 0210 DE39=91 / 30\nnothing is processed
+else accepted
+  Lifecycle -> Lifecycle: isoTransactionExecutor.execute(...)
+  note right of Lifecycle: hand off onto a virtual thread:\nnever block the message thread
+  Lifecycle -> TPP: execute(permit)
+  activate TPP
+  TPP -> TPP: build RequestContext, find handler by selector
+  TPP -> Lifecycle: permit.tryAcquire() (in-flight bulkhead)
+  TPP -> Handler: execute() [validate() then process()]
+  TPP -> Strategy: send(ctx, isoMessage, requestContext)
+  Strategy -> Client: send(requestContext)
+  Client -> Jslt: transform(CLIENT_SPEC_REQUEST)
+  Jslt --> Client: mapped JSON body
+  Client -> REST: POST /api/...
+  REST --> Client: 200 OK
+  Client -> Jslt: transform(CLIENT_SPEC_RESPONSE)
+  Jslt --> Client: ResponseContext
+  Client --> Strategy: ResponseContext
+  Strategy --> TPP: ResponseContext
+  TPP -> Policy: answer(participantContext)
+  Policy -> Handler: populateResponse(), responseFields()
+  Policy -> Sender: execute(Answer)
+  Sender -> Switch: 0210 (at most one reply per message)
+  deactivate TPP
+  Lifecycle -> Lifecycle: release permit, stop Observation, end Span
 end
-TPP -> TPP: isoTransactionExecutor.execute(...)
-note right of TPP: handoff onto a virtual thread —\nnever block the message thread
-activate TPP
-TPP -> TPP: build RequestContext
-TPP -> Handler: execute() [validate() then process()]
-Handler -> Strategy: send(ctx, isoMessage, requestContext)
-Strategy -> Client: send(requestContext)
-Client -> Jslt: transform(CLIENT_SPEC_REQUEST)
-Jslt --> Client: mapped JSON body
-Client -> REST: POST /api/...
-REST --> Client: 200 OK
-Client -> Jslt: transform(CLIENT_SPEC_RESPONSE)
-Jslt --> Client: ResponseContext
-Client --> Strategy: ResponseContext
-Strategy --> Handler: (via ParticipantContext)
-Handler -> Strategy: handleResponse(ctx)
-Strategy -> Switch: writeAndFlush 0210 (approved)
-deactivate TPP
 
-== Negative: downstream read timeout ==
+== Negative: downstream failure ==
 Client -> REST: POST /api/...
-REST --x Client: no response (ReadTimeoutException)
-Client --> Strategy: throws (wrapped in TransactionException)
-Strategy -> Strategy: handleError(ctx, throwable)
-alt throwable is ReadTimeoutException
-  note right of Strategy: no ISO reply sent —\nthe acquirer times out and\ndrives its own reversal
-else any other exception
-  Strategy -> Switch: writeAndFlush 0210 DE39=SYSTEM_MALFUNCTION
+REST --x Client: no response
+Client --> Strategy: throws
+Strategy --> TPP: TransactionException
+TPP -> Policy: fail(participantContext, failure)
+alt connect/read timeout
+  Policy -> Sender: execute(Silent)
+  note right of Sender: no ISO reply:\nthe acquirer times out and\ndrives its own reversal
+else any other TransactionException
+  Policy -> Sender: execute(Answer 96)
+  Sender -> Switch: 0210 DE39=96
 end
 
-== Negative: executor/bulkhead saturated ==
-TPP -> TPP: isoTransactionExecutor.execute(...)
-TPP -x TPP: RejectedExecutionException
-TPP -> Switch: writeAndFlush 0210 DE39=SYSTEM_MALFUNCTION
-note right of TPP: shed on the message thread itself —\nno handoff possible
+== Negative: executor saturated ==
+Lifecycle -x Lifecycle: RejectedExecutionException
+Lifecycle -> TPP: notStarted(cause)
+TPP -> Policy: notStarted(participantContext, cause)
+Policy -> Sender: answer 96 (silent if the message is a reply)
+Sender -> Switch: 0210 DE39=96
+note right of Lifecycle: shed on the message thread itself:\nno hand off possible
+
+== Negative: in-flight bulkhead saturated ==
+TPP -> Policy: saturated(participantContext)
+Policy -> Sender: answer 96
+Sender -> Switch: 0210 DE39=96
 @enduml

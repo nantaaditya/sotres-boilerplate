@@ -9,9 +9,8 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * safe for executors whose callers can tolerate stalling (e.g. an async audit-log write; losing
  * one is worse than a slow request). {@link RejectionPolicy#ABORT} rejects immediately instead —
  * required for any executor fed directly from a thread that must never block, such as the Netty
- * event loop (see {@code TransactionProcessorParticipant}/{@code TransactionResponseParticipant},
- * which both consume the {@code isoTransaction} executor and treat a rejection as a normal,
- * non-blocking shed path rather than an error).
+ * event loop (see {@code TransactionLifecycle} and {@code TransactionResponseParticipant}, which
+ * treat a rejection as a normal, non-blocking shed path rather than an error).
  */
 public record AsyncConfiguration(
     int corePoolSize,

@@ -41,7 +41,7 @@ transformed by JSLT, POSTed to a REST backend, and the REST reply is converted b
                                     ISO client message thread (NEVER block here)
    0x0200 request ───────────────►  InboundDispatcher → InboundClassifier   what is this message?
                                     └► TransactionProcessorParticipant.process
-                                         • start Observation `iso.message` + span
+                                         └► TransactionLifecycle   start Observation `iso.message` + span
                                          • reply that no selector list claims → log, stop here
                                          • not signed on → DE39 91, stop here
                                          • request without numeric DE4 or DE48 PI, or with an unreadable DE28 → DE39 30, stop here
@@ -55,10 +55,13 @@ transformed by JSLT, POSTed to a REST backend, and the REST reply is converted b
                                          • SenderProtocolStrategy.send ──► TransactionClient
                                                                             JSLT request tpl ─────►  POST {path}
                                                                             JSLT response tpl ◄─────  JSON reply
-                                         • strategy.handleResponse
+                                         • TransactionReplyPolicy.answer / fail
                                            (handler.populateResponse → map DE39 → handler.responseFields → write 0x0210)
-   0x0210 response ◄──────────────  IsoResponseSender.sendResponseWithObservation
+   0x0210 response ◄──────────────  IsoResponseSender.execute
 ```
+
+Every reply, and every deliberate silence, is a `ReplyDecision` chosen by `TransactionReplyPolicy` and carried out by `IsoResponseSender.execute`, which writes at
+most one reply per message.
 
 Key classes and where they sit:
 
@@ -67,6 +70,8 @@ Key classes and where they sit:
 | Socket + pipeline wiring | `CoreConfiguration`, `EnhancedIsoClient` | `configuration`, `helper` |
 | Inbound classification (reply vs. new request) | `InboundDispatcher`, `InboundClassifier` | `participant`, `helper` |
 | Business message entry | `TransactionProcessorParticipant` | `participant` |
+| Tracing, hand off, bulkhead, cleanup | `TransactionLifecycle` | `participant` |
+| What the acquirer is told | `TransactionReplyPolicy`, `ReplyDecision` | `participant`, `model.dto` |
 | Echo / sign-on / sign-off | `NetworkProcessorParticipant`, `NetworkService` | `participant`, `service` |
 | Reply completion (response mode) | `TransactionResponseParticipant`, `CorrelationRegistry` | `participant`, `helper` |
 | **Your business logic** | subclasses of `AbstractTransactionHandler` | `strategy.transaction` |
@@ -77,7 +82,7 @@ Key classes and where they sit:
 
 **What ships vs. what you must add.** The boilerplate ships *no* `AbstractTransactionHandler` and *no*
 `AbstractRetryProcessorService` implementation. Until you add a handler, every business message is answered with
-DE39 `92` (unable to route) — see `TransactionProcessorParticipant.handleTransaction`, and the note in
+DE39 `92` (unable to route) — see `TransactionReplyPolicy.unroutable`, and the note in
 `src/test/.../e2e/support/E2eTestConfig.java`.
 
 ---
@@ -144,7 +149,7 @@ and what changes if you change it.**
 
 | Key | Default | Consumed by | Impact |
 |---|---|---|---|
-| `flight-queue-time-out` | `15000` ms | `CorrelationRegistry.inFlights` TTL; `TransactionProcessorParticipant` bulkhead wait | (a) the real-timeout window for a correlation; (b) how long a message waits for a bulkhead permit before it is shed with DE39 `96`. It is "the transaction's whole life budget". |
+| `flight-queue-time-out` | `15000` ms | `CorrelationRegistry.inFlights` TTL; `TransactionLifecycle` bulkhead wait | (a) the real-timeout window for a correlation; (b) how long a message waits for a bulkhead permit before it is shed with DE39 `96`. It is "the transaction's whole life budget". |
 | `message-queue-time-out` | `60000` ms | `CorrelationRegistry.registered` TTL | Grace window: a reply that arrives after `flight-queue-time-out` but before this is classified `LATE_RESPONSE` instead of `ORPHAN`. **Must be ≥ `flight-queue-time-out`** or startup fails (`ParticipantConfigurationProperties.getPool`). |
 
 Rule of thumb: downstream `client-connect-time-out + client-read-time-out` (and any retries) should fit inside
@@ -176,7 +181,7 @@ you want retry, and create a class extending `BaseClient` that calls `createRest
 | Entry | Bean | Used by | Notes |
 |---|---|---|---|
 | `default` | `defaultAsyncTaskExecutor` | `@Async("defaultAsyncTaskExecutor")` (dead-letter retry/remove, event-log save) | `CALLER_RUNS` is acceptable here — losing an audit write is worse than a slow caller. |
-| `isoTransaction` | `isoTransactionAsyncTaskExecutor` | `TransactionProcessorParticipant` | Receives work **directly from the ISO client's message thread.** `rejection-policy` **must stay `ABORT`**. `CALLER_RUNS` would run a full transaction (JSLT + JDBC + REST) *on that thread* once the pool saturates and stall every ISO connection. A rejection is handled as a normal shed (DE39 `96`). |
+| `isoTransaction` | `isoTransactionAsyncTaskExecutor` | `TransactionLifecycle` | Receives work **directly from the ISO client's message thread.** `rejection-policy` **must stay `ABORT`**. `CALLER_RUNS` would run a full transaction (JSLT + JDBC + REST) *on that thread* once the pool saturates and stall every ISO connection. A rejection is handled as a normal shed (DE39 `96`). |
 | `isoTransactionResponse` | `isoTransactionResponseAsyncTaskExecutor` | `TransactionResponseParticipant` | Deliberately separate so a fast "complete this future" never queues behind a slow transaction. Also `ABORT`. |
 
 `virtual-thread-enabled: true` makes the executor spawn virtual threads; in that case `core-pool-size`/`max-pool-size`
@@ -344,8 +349,8 @@ parsers: `getList` (comma-separated) and `getMap` (`key:value,key:value`).
 | `ISO8583_MASK_FIELDS` | `mask_fields` / `iso8583` | `2` (DE numbers); DE35, 45, 52 and 55 are always fully masked | `IsoMessageLoggerHelper` | every log call — **hot-reloadable** |
 | `CURRENCY_FRACTIONS` | `currency` / `fractions` | `360:2,840:2` (ISO 4217 numeric : decimals) | `RequestContextHelper.createTransaction` | every request — hot-reloadable |
 | `PATH_MAPPING` | `endpoint_path` / `mapping` | `<selector>:<path>,…` | `TransactionClient.getPath` | every request — hot-reloadable |
-| `RESPONSE_MAPPING` | `response` / `incoming_outgoing_mapping` | `<downstreamCode>:<isoDE39>,…` | `RestProtocolStrategy.mappingResponseCode` | every response — hot-reloadable |
-| `SILENT_RESPONSE_CODE` | `response` / `silent_codes` | `68,Q1` (downstream codes, as received) | `RestProtocolStrategy.handleResponse` | every response — hot-reloadable via either `response` group |
+| `RESPONSE_MAPPING` | `response` / `incoming_outgoing_mapping` | `<downstreamCode>:<isoDE39>,…` | `TransactionReplyPolicy.mappingResponseCode` | every response — hot-reloadable |
+| `SILENT_RESPONSE_CODE` | `response` / `silent_codes` | `68,Q1` (downstream codes, as received) | `TransactionReplyPolicy.answer` | every response — hot-reloadable via either `response` group |
 | `REGISTRY_CALLBACK_SELECTOR` | `registry` / `callback_selector` | `sel1,sel2,…` | `InboundClassifier` (`CALLBACK` mode) | every reply — hot-reloadable |
 | `REGISTRY_RESPONSE_SELECTOR` | `registry` / `response_selector` | `sel1,sel2,…` | `InboundClassifier` (`RESPONSE` mode) | every reply — hot-reloadable |
 | `ACQUIRERS` | `acquirers` / `acquirers` | free-form | **nothing in `src/main`** | extension point only |
@@ -399,7 +404,7 @@ List<String> blocked = ConfigGroup.getList(systemPropertiesService, ConfigGroup.
 - **The parser is `StringTokenizer` + `split(":")`.** Values cannot contain `,` and map values cannot contain `:`. A path such as
   `http://host:8443/x` or `/api/v1/x:y` will be silently truncated.
 - **Unmapped downstream codes are passed through as DE39.** `RESPONSE_MAPPING` seeds only `00:00`; a code that is not in the map
-  (or an empty map) is sent as it came (`RestProtocolStrategy.mappingResponseCode`), so it must fit DE39's two characters. Map every
+  (or an empty map) is sent as it came (`TransactionReplyPolicy.mappingResponseCode`), so it must fit DE39's two characters. Map every
   code that needs translating. A missing or blank downstream code is answered `96`. An entry without `:` is skipped with a warning.
 - **An empty `PATH_MAPPING` entry gives a `null` path** → the REST call fails. Add the row before routing traffic.
 - `onStart()` runs on `ApplicationReadyEvent` and swallows DB errors (logs `#CONFIGURATION - error while loading properties`). A DB outage at boot means an *empty* config cache, not a failed start.
@@ -527,7 +532,7 @@ INSERT INTO system_properties (group_id, property_id, property_value) VALUES (
    }');
 ```
 
-`approvalCode` is written to DE38 by `RestProtocolStrategy.handleResponse`. DE38 is exactly six characters: a shorter code is padded with zeros on the left,
+`approvalCode` is written to DE38 by `TransactionReplyPolicy.answer`. DE38 is exactly six characters: a shorter code is padded with zeros on the left,
 a longer one keeps its last six, a blank one becomes `000000` (logged at `WARN` with the RRN), and no `approvalCode` leaves DE38 untouched.
 
 > **Doc drift to be aware of:** the response-template example and the reload command in `JSLT_GUIDE.md` predate this behaviour
@@ -717,17 +722,18 @@ public class PaymentAuthorizationHandler extends AbstractTransactionHandler {
 }
 ```
 
-**Error semantics — important, and derived from `TransactionProcessorParticipant` + `RestProtocolStrategy.handleError` (not from a handler example in the repo):**
+**Error semantics — important, and derived from `TransactionReplyPolicy.fail` (not from a handler example in the repo):**
 
 | What your handler does | Result for the switch |
 |---|---|
 | returns normally | request is forwarded; reply built from the backend response |
 | throws `TransactionException` | DE39 `96`, **unless** its cause is a timeout, in which case *no* reply |
 | throws any other exception | logged as "skipping unknown exception" — **no ISO reply at all** (the acquirer will time out) |
-| writes its own decline via `isoResponseSender` **then** throws | the decline reaches the switch; the subsequent exception is swallowed by `handleError`. This is the pattern in `reject(...)` above. |
+| writes its own decline via `isoResponseSender` **then** throws | the decline reaches the switch; the later exception is only logged. This is the pattern in `reject(...)` above. |
+| writes its own decline via `isoResponseSender` and **returns** | the decline reaches the switch, but the request is **still sent to the host**; the host's answer is not written. Always throw after declining. |
 
 If you only `throw new IllegalArgumentException(...)` from `validate`, the switch receives nothing. Decide per failure whether silence (let the acquirer
-reverse) or an explicit decline is the right contract, and keep it consistent with the strategy's `handleError`.
+reverse) or an explicit decline is the right contract, and keep it consistent with `TransactionReplyPolicy`.
 
 ### 9.1.1 Adding fields to the ISO reply
 
@@ -765,12 +771,12 @@ public Map<Integer, String> responseFields(ParticipantContext ctx) {
 
 ## 10. Extending `SenderProtocolStrategy`
 
+A strategy only carries a transaction to the host. It does not reply to the acquirer.
+
 ```java
 public interface SenderProtocolStrategy {
   OutgoingProtocol getProtocol();                                                       // REST | SOAP | ISO8583
   ResponseContext send(ChannelHandlerContext ctx, IsoMessage in, RequestContext rc);   // blocking downstream call
-  void handleResponse(ParticipantContext ctx);                                          // write the ISO reply
-  void handleError(ParticipantContext ctx, Throwable t);                                // map failures
 }
 ```
 
@@ -779,32 +785,35 @@ public interface SenderProtocolStrategy {
 `@ConditionalOnProperty(prefix = "iso8583.configuration", name = "outgoing-protocol", havingValue = "<ENUM>")` as `RestProtocolStrategy` does,
 so inactive strategies are not instantiated.
 
-**Reference implementation: `RestProtocolStrategy`.**
-`send` → `TransactionClient.send` (JSLT + `RestSender` + retry). `handleResponse` → `handler.populateResponse` → map code via `RESPONSE_MAPPING` →
-`isoResponseSender.sendResponseWithObservation(ctx, code, null, msg -> { setApprovalCode; set DE39 })`. `handleError` → see table:
+**Reference implementation: `RestProtocolStrategy`.** `send` → `TransactionClient.send` (JSLT + `RestSender` + retry), wrapping any failure in a `TransactionException`.
 
-| Failure | `RestProtocolStrategy` behaviour | Why |
-|---|---|---|
-| connect/read timeout (cause chain contains `ReadTimeoutException`, `TimeoutException`, `HttpTimeoutException`, `SocketTimeoutException`) | **no ISO reply** | the backend may have processed it; guessing a decline would risk a double settlement — the acquirer drives the reversal |
-| other `TransactionException` | DE39 `96` | |
-| anything else | logged, no reply | |
-| downstream answered with a code listed in `SILENT_RESPONSE_CODE` (`handleResponse`) | **no ISO reply**, `populateResponse` is skipped | the issuer's outcome is not final; the acquirer drives the reversal |
-| processing the downstream answer throws (`handleResponse`) | DE39 `96` | |
+### 10.1 The reply policy
 
-### 10.1 Example — a SOAP strategy
+`TransactionReplyPolicy` decides the reply for every protocol, so a new strategy gets the same behaviour without writing it.
+
+| Outcome of the transaction | Reply |
+|---|---|
+| host answered | `handler.populateResponse` → map the code via `RESPONSE_MAPPING` → write DE39, DE38 and `handler.responseFields` |
+| host answered with a code listed in `SILENT_RESPONSE_CODE` | **no ISO reply**, `populateResponse` is skipped: the outcome is not final and the acquirer drives the reversal |
+| host returned nothing, or processing its answer throws | DE39 `96` |
+| connect/read timeout (cause chain contains `ReadTimeoutException`, `TimeoutException`, `HttpTimeoutException`, `SocketTimeoutException`) | **no ISO reply**: the host may have processed it, and guessing a decline would risk a double settlement |
+| other `TransactionException` | DE39 `96` |
+| anything else | logged, no reply |
+
+A strategy reports its outcome through two things: the `ResponseContext` it returns (the policy reads it as a `HostResult`: response code and approval code) and
+the exception it throws.
+
+### 10.2 Example — a SOAP strategy
 
 `OutgoingProtocol.SOAP` already exists in the enum; there is no implementation.
 
 ```java
-@Log4j2
 @Component
 @ConditionalOnProperty(prefix = "iso8583.configuration", name = "outgoing-protocol", havingValue = "SOAP")
 @RequiredArgsConstructor
 public class SoapProtocolStrategy implements SenderProtocolStrategy {
 
   private final SoapTransactionClient soapClient;           // your BaseClient-style client; keep it blocking
-  private final IsoResponseSender isoResponseSender;
-  private final SystemPropertiesService systemPropertiesService;
 
   @Override public OutgoingProtocol getProtocol() { return OutgoingProtocol.SOAP; }
 
@@ -813,31 +822,8 @@ public class SoapProtocolStrategy implements SenderProtocolStrategy {
     try {
       return soapClient.call(rc);                           // must return the SAME ResponseContext shape
     } catch (Exception e) {
-      throw (e instanceof TransactionException te) ? te : new TransactionException(e, rc);   // wrap so handleError can classify
+      throw (e instanceof TransactionException te) ? te : new TransactionException(e, rc);   // wrap so the policy can classify
     }
-  }
-
-  @Override
-  public void handleResponse(ParticipantContext ctx) {
-    ResponseContext response = ctx.getResponseContext();
-    if (response == null) {
-      isoResponseSender.sendResponseWithObservation(ctx, IsoResponseCode.SYSTEM_MALFUNCTION.getCode(), null);
-      return;
-    }
-    ctx.getTransactionHandler().populateResponse(ctx);       // keep the handler hook contract
-    String iso39 = ConfigGroup.getMap(systemPropertiesService, ConfigGroup.RESPONSE_MAPPING)
-        .getOrDefault(response.getResponseCode(), IsoResponseCode.SYSTEM_MALFUNCTION.getCode());
-    isoResponseSender.sendResponseWithObservation(ctx, iso39, null,
-        msg -> msg.setField(39, IsoType.ALPHA.value(iso39, 2)));
-  }
-
-  @Override
-  public void handleError(ParticipantContext ctx, Throwable t) {
-    if (t instanceof TransactionException e && !isTimeout(e.getOriginalError())) {
-      isoResponseSender.sendResponseWithObservation(ctx, IsoResponseCode.SYSTEM_MALFUNCTION.getCode(), e);
-      return;
-    }
-    log.error(AppLogMessage.message("#Transaction - no ISO reply for RRN {}", IsoFields.of(ctx.getIsoMessage()).rrn()).error(t));
   }
 }
 ```
@@ -845,17 +831,16 @@ public class SoapProtocolStrategy implements SenderProtocolStrategy {
 iso8583.configuration.outgoing-protocol: SOAP
 ```
 
-### 10.2 Checklist for a new strategy
+### 10.3 Checklist for a new strategy
 
-- **Always route replies through `IsoResponseSender.sendResponseWithObservation`.** It handles: skipping the reply for callback-mode replies,
-  logging/masking, the `iso_response` observation event, and recording DE39 on the observation. Writing to the `ChannelHandlerContext` directly
-  bypasses all of it.
-- **Decide your timeout contract explicitly** (silence vs. decline). Copy `RestProtocolStrategy`'s unless you have a reason not to.
+- **Wrap every failure in a `TransactionException`** that keeps the original cause: the policy tells a timeout from other failures by the cause chain. Anything else
+  thrown gets no reply at all. A transport that signals a timeout with its own exception type needs that type added to the policy.
+- **Do not reply to the acquirer.** Replies belong to `TransactionReplyPolicy`.
 - **Reuse the observation/retry plumbing:** open `Observation.start(ObservationConstant.API_EXTERNAL.getName(), registry)`, call
   `ObservationHelper.createTransactionContext/observeResponse` (see `TransactionClient`), and use `RestSender`/`RetryTemplateHelper` if the transport is HTTP.
 - **Return a `ResponseContext`.** If the transport is not JSON, build the `ResponseContext` in Java; the JSLT response template is a REST convenience, not a requirement.
-- `send` and `handleResponse` run on a virtual thread holding a bulkhead permit — blocking is expected; leaking the permit is not (the participant releases it in
-  `finally`, so just don't spawn untracked work that outlives the call).
+- `send` runs on a virtual thread holding a bulkhead permit — blocking is expected; `TransactionLifecycle` releases the permit, so just don't spawn untracked work
+  that outlives the call.
 - Strategy beans are chosen once at startup (constructor), so switching protocol needs a restart.
 
 ---
