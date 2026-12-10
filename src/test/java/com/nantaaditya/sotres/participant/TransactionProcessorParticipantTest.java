@@ -99,6 +99,8 @@ class TransactionProcessorParticipantTest {
   @Mock
   private SenderProtocolStrategy senderProtocolStrategy;
   @Mock
+  private TransactionReplyPolicy replyPolicy;
+  @Mock
   private IsoMessage msg;
   @Mock
   private ChannelHandlerContext ctx;
@@ -200,8 +202,7 @@ class TransactionProcessorParticipantTest {
         isoMessageProperties,
         executor,
         bulkhead,
-        healthCheckHelper
-    );
+        healthCheckHelper, replyPolicy);
   }
 
   private TransactionProcessorParticipant buildParticipant(
@@ -220,8 +221,7 @@ class TransactionProcessorParticipantTest {
         isoMessageProperties,
         executor,
         bulkhead,
-        healthCheckHelper
-    );
+        healthCheckHelper, replyPolicy);
   }
 
   @AfterEach
@@ -431,14 +431,14 @@ class TransactionProcessorParticipantTest {
     }
 
     @Test
-    @DisplayName("a request ends in handleError with its observation stopped")
+    @DisplayName("a request ends in fail with its observation stopped")
     @SuppressWarnings("unchecked")
     void request_endsInHandleError() {
       when(msg.getType()).thenReturn(0x200);
 
       process(buildParticipant(List.of(routableHandler), new Semaphore(1), Runnable::run, registry));
 
-      verify(senderProtocolStrategy).handleError(any(ParticipantContext.class), any(NumberFormatException.class));
+      verify(replyPolicy).fail(any(ParticipantContext.class), any(NumberFormatException.class));
       TestObservationRegistryAssert.assertThat(registry)
           .hasObservationWithNameEqualTo(ObservationConstant.ISO_MESSAGE.getName())
           .that()
@@ -544,7 +544,7 @@ class TransactionProcessorParticipantTest {
     }
 
     @Test
-    @DisplayName("routes to handleError when the downstream send throws")
+    @DisplayName("routes to fail when the downstream send throws")
     @SuppressWarnings("unchecked")
     void onMessage_downstreamThrows_handledByHandleError() {
       when(msg.getType()).thenReturn(512);
@@ -557,12 +557,12 @@ class TransactionProcessorParticipantTest {
 
       process(p);
 
-      verify(senderProtocolStrategy)
-          .handleError(any(ParticipantContext.class), any(TransactionException.class));
+      verify(replyPolicy)
+          .fail(any(ParticipantContext.class), any(TransactionException.class));
     }
 
     @Test
-    @DisplayName("routes to handleError when the bulkhead acquire is interrupted")
+    @DisplayName("routes to fail when the bulkhead acquire is interrupted")
     @SuppressWarnings("unchecked")
     void onMessage_bulkheadInterrupted_handledByHandleError() throws InterruptedException {
       when(msg.getType()).thenReturn(512);
@@ -574,8 +574,8 @@ class TransactionProcessorParticipantTest {
       try {
         process(p);
 
-        verify(senderProtocolStrategy)
-            .handleError(any(ParticipantContext.class), any(InterruptedException.class));
+        verify(replyPolicy)
+            .fail(any(ParticipantContext.class), any(InterruptedException.class));
       } finally {
         Thread.interrupted(); // clear the flag set by handleTransaction so it doesn't leak
       }
@@ -850,7 +850,7 @@ class TransactionProcessorParticipantTest {
     }
 
     @Test
-    @DisplayName("downstream send throws a non-timeout TransactionException, routed to handleError")
+    @DisplayName("downstream send throws a non-timeout TransactionException, routed to fail")
     @SuppressWarnings("unchecked")
     void handleTransaction_downstreamThrows_stopsObservation() {
       when(msg.getType()).thenReturn(512);
@@ -867,7 +867,7 @@ class TransactionProcessorParticipantTest {
     }
 
     @Test
-    @DisplayName("bulkhead acquire interrupted, routed to handleError as an unknown throwable")
+    @DisplayName("bulkhead acquire interrupted, routed to fail as an unknown throwable")
     @SuppressWarnings("unchecked")
     void handleTransaction_bulkheadInterrupted_stopsObservation() throws InterruptedException {
       when(msg.getType()).thenReturn(512);
@@ -902,7 +902,7 @@ class TransactionProcessorParticipantTest {
     }
 
     @Test
-    @DisplayName("happy path: handler executes, downstream responds, handleResponse writes the reply")
+    @DisplayName("happy path: handler executes, downstream responds, answer writes the reply")
     @SuppressWarnings("unchecked")
     void handleTransaction_happyPath_stopsObservation() {
       when(msg.getType()).thenReturn(512);

@@ -22,7 +22,7 @@ import lombok.NoArgsConstructor;
 @JsonIgnoreProperties(ignoreUnknown = true)
 @EqualsAndHashCode(onlyExplicitlyIncluded = true)
 @SuppressWarnings("squid:S1068")
-public class ResponseContext {
+public class ResponseContext implements HostResult {
 
   private Response response;
   private ResponseData data;
@@ -81,6 +81,7 @@ public class ResponseContext {
   }
 
   @Transient
+  @Override
   public String getApprovalCode() {
     return Optional.ofNullable(data)
         .map(ResponseData::getTransaction)
@@ -89,6 +90,7 @@ public class ResponseContext {
   }
 
   @Transient
+  @Override
   public String getResponseCode() {
     return Optional.ofNullable(response)
         .map(Response::getCode)

@@ -73,6 +73,7 @@ public class TransactionProcessorParticipant {
   private final long inFlightAcquireTimeoutMs;
   private final IsoMessageProperties isoMessageProperties;
   private final HealthCheckHelper healthCheckHelper;
+  private final TransactionReplyPolicy replyPolicy;
 
   public TransactionProcessorParticipant(SystemPropertiesService systemPropertiesService,
       List<AbstractTransactionHandler> transactionHandlers,
@@ -83,9 +84,11 @@ public class TransactionProcessorParticipant {
       IsoMessageProperties isoMessageProperties,
       @Lazy @Qualifier(ISO_TRANSACTION_EXECUTOR) Executor isoTransactionExecutor,
       @Qualifier(ISO_TRANSACTION_BULKHEAD) Semaphore inFlightBulkhead,
-      HealthCheckHelper healthCheckHelper) {
+      HealthCheckHelper healthCheckHelper, TransactionReplyPolicy replyPolicy) {
 
     rejectDuplicateSelectors(transactionHandlers);
+
+    this.replyPolicy = replyPolicy;
 
     this.systemPropertiesService = systemPropertiesService;
     this.transactionHandlers = transactionHandlers;
@@ -234,7 +237,7 @@ public class TransactionProcessorParticipant {
       isoMessageLoggerHelper.logIsoMessage(isoMessage, IsoMessageLoggerHelper.INCOMING_ISO);
 
       // built here, not on the message thread: it reads configuration that can be unreadable, and
-      // from here on a failure reaches handleError like any other
+      // from here on a failure reaches the reply policy like any other
       participantContext.onUpdate(ctx, isoMessage, null, null, observation);
       RequestContext requestContext =
           RequestContextHelper.create(isoMessage, systemPropertiesService, inbound.category());
@@ -265,17 +268,17 @@ public class TransactionProcessorParticipant {
           participantContext.getRequestContext()
       );
       participantContext.onResponse(responseContext);
-      senderProtocolStrategy.handleResponse(participantContext);                         // writes ISO response
+      replyPolicy.answer(participantContext);                                            // writes ISO response
 
     } catch (InterruptedException exception) {
       Thread.currentThread().interrupt();
-      senderProtocolStrategy.handleError(participantContext, exception);
+      replyPolicy.fail(participantContext, exception);
     } catch (Exception exception) {
       // a failure before there is a request context is not something a strategy records
       if (participantContext.getRequestContext() == null) {
         ObservationHelper.observeResponse(observation, null, exception);
       }
-      senderProtocolStrategy.handleError(participantContext, exception);
+      replyPolicy.fail(participantContext, exception);
     } finally {
       if (acquired) {
         inFlightBulkhead.release();

@@ -48,7 +48,7 @@ import java.util.function.Consumer;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * Wires the real reply path (participant, strategy, sender, field writer) with fakes only at its
+ * Wires the real reply path (participant, strategy, reply policy, sender) with fakes only at its
  * edges, for {@link ReplyDecisionTableTest}. The wiring here may change with the design; the cases
  * in the table may not.
  */
@@ -128,14 +128,16 @@ class ReplyDecisionFixture {
         .thenReturn(new ParticipantPoolConfiguration(1, 1));
 
     IsoResponseSender sender = new IsoResponseSender(FACTORY, messageLogger, new ObjectMapper());
-    RestProtocolStrategy strategy = new RestProtocolStrategy(
-        properties, downstream, sender, tracerHelper, new IsoFieldWriter(FACTORY));
+    RestProtocolStrategy strategy = new RestProtocolStrategy(downstream, tracerHelper);
+    TransactionReplyPolicy policy =
+        new TransactionReplyPolicy(properties, sender, new IsoFieldWriter(FACTORY));
     HealthCheckHelper healthCheck = new HealthCheckHelper();
     healthCheck.setIsSignedOn(signedOn);
 
     return new TransactionProcessorParticipant(properties, List.of(handler), messageLogger, sender,
         ObservationRegistry.NOOP, tracerHelper, Tracer.NOOP, List.of(strategy), pools,
-        isoMessageProperties, executor, new Semaphore(bulkheadPermits), healthCheck);
+        isoMessageProperties, executor, new Semaphore(bulkheadPermits), healthCheck,
+        policy);
   }
 
   static class StubHandler extends AbstractTransactionHandler {
