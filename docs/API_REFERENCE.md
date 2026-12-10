@@ -339,7 +339,7 @@ Query parameters:
 
 | Parameter | Type    | Mandatory | Default | Description           |
 |-----------|---------|-----------|---------|-----------------------|
-| `days`    | Integer | O         | `30`    | Age threshold in days |
+| `days`    | Integer | O         | `30`    | Age threshold in days, at least `1` (else `400`, code `900`) |
 
 **Response**
 
@@ -625,7 +625,7 @@ Query parameters:
 
 | Parameter | Type    | Mandatory | Default | Description           |
 |-----------|---------|-----------|---------|-----------------------|
-| `days`    | Integer | O         | `30`    | Age threshold in days |
+| `days`    | Integer | O         | `30`    | Age threshold in days, at least `1` (else `400`, code `900`) |
 
 **Response**
 
