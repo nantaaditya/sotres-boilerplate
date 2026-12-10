@@ -730,7 +730,7 @@ public class PaymentAuthorizationHandler extends AbstractTransactionHandler {
 | throws `TransactionException` | DE39 `96`, **unless** its cause is a timeout, in which case *no* reply |
 | throws any other exception | logged as "skipping unknown exception" — **no ISO reply at all** (the acquirer will time out) |
 | writes its own decline via `isoResponseSender` **then** throws | the decline reaches the switch; the later exception is only logged. This is the pattern in `reject(...)` above. |
-| writes its own decline via `isoResponseSender` and **returns** | the decline reaches the switch, but the request is **still sent to the host**; the host's answer is not written. Always throw after declining. |
+| writes its own decline via `isoResponseSender` and **returns** | the decline reaches the switch and the request is not sent to the host. `process` still runs if `validate` returns normally, so throwing is the clearer way to stop. |
 
 If you only `throw new IllegalArgumentException(...)` from `validate`, the switch receives nothing. Decide per failure whether silence (let the acquirer
 reverse) or an explicit decline is the right contract, and keep it consistent with `TransactionReplyPolicy`.

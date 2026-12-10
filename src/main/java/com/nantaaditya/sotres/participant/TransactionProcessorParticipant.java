@@ -173,6 +173,11 @@ public class TransactionProcessorParticipant {
       }
 
       handler.execute(participantContext);                                      // blocking validate + process
+      if (participantContext.isAnswered()) {
+        // the handler declined: sending it on would let the host process a refused transaction
+        log.warn(AppLogMessage.message("#Transaction - answered by the handler, RRN {} is not sent to the host", requestContext.getRrn()));
+        return;
+      }
       ResponseContext responseContext = senderProtocolStrategy.send(            // blocking downstream call
           participantContext.getChannelHandlerContext(),
           participantContext.getIsoMessage(),

@@ -61,6 +61,9 @@ class ReplyDecisionFixture {
   final TransactionClient downstream = mock(TransactionClient.class);
   final IsoMessageLoggerHelper messageLogger = spy(new IsoMessageLoggerHelper(properties));
   final StubHandler handler = new StubHandler();
+  /** The real one, so a case can have the handler write its own answer. */
+  final IsoResponseSender sender =
+      new IsoResponseSender(FACTORY, messageLogger, new ObjectMapper());
 
   Executor executor = Runnable::run;
   int bulkheadPermits = 1;
@@ -127,7 +130,6 @@ class ReplyDecisionFixture {
     when(pools.getPool(ManagerConstant.TRANSACTION))
         .thenReturn(new ParticipantPoolConfiguration(1, 1));
 
-    IsoResponseSender sender = new IsoResponseSender(FACTORY, messageLogger, new ObjectMapper());
     RestProtocolStrategy strategy = new RestProtocolStrategy(downstream, tracerHelper);
     HealthCheckHelper healthCheck = new HealthCheckHelper();
     healthCheck.setIsSignedOn(signedOn);

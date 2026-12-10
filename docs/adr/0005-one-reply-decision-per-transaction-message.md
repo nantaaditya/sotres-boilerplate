@@ -67,6 +67,7 @@ The rules are unchanged except the last row.
 |--------------------|-------------|
 | `SenderProtocolStrategy.handleResponse`, `handleError` | `TransactionReplyPolicy`; a strategy reports through its return value and its exception |
 | A second reply from a handler or strategy | Dropped and logged at `WARN` |
+| A handler that answers and returns | The request is not sent to the host |
 
 ---
 
@@ -109,7 +110,7 @@ The rules are unchanged except the last row.
 
 | Limitation | Note |
 |------------|------|
-| A handler that declines and returns instead of throwing still lets the request reach the host, whose answer is then not written | Always throw after declining; see the developer guide, section 9 |
+| A handler that answers in `validate` and returns still has its `process` run | Only the send to the host is skipped; throw to stop earlier |
 | A handler failure or a host timeout is logged but not recorded as an error on the observation | Unchanged behaviour |
 | A transport that reports a timeout with its own exception type is answered `96` | Add the type to the policy |
 
@@ -124,7 +125,7 @@ The rules are unchanged except the last row.
 | # | Action | Owner | Reason |
 |---|--------|-------|--------|
 | 1 | Move custom reply handling out of any `SenderProtocolStrategy` | Dev | The methods are gone (D3) |
-| 2 | Check handlers that write a decline and then return | Dev | The host's answer is now dropped |
+| 2 | Check handlers that write a reply and then return | Dev | Their request no longer reaches the host |
 | 3 | Check alerts that filter on the logger name of the participant | Ops | (D5) |
 
 ---
@@ -135,7 +136,7 @@ The rules are unchanged except the last row.
 |------|-------|
 | **Review on** | 2027-03-10 (proposed) |
 | **Triggers for an earlier review** | the `already answered` warning; a second outgoing protocol |
-| **Open questions** | Should a declined transaction stop before it reaches the host? |
+| **Open questions** | None |
 
 ---
 
@@ -147,4 +148,4 @@ The rules are unchanged except the last row.
 | Inbound classification | `docs/adr/0004-inbound-messages-classified-once.md` |
 | Developer guide | `docs/DEVELOPER_GUIDE.md` |
 
-Verification: `mvn clean verify` on 2026-12-10 ran 823 tests without failures, with the coverage and PMD gates met.
+Verification: `mvn clean verify` on 2026-12-10 ran 824 tests without failures, with the coverage and PMD gates met.

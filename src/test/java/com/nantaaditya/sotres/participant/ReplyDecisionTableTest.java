@@ -6,6 +6,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.nantaaditya.sotres.helper.IsoMessageLoggerHelper;
@@ -209,6 +211,16 @@ class ReplyDecisionTableTest {
     gateway.handler.fields = Map.of(39, "00");
 
     assertThat(gateway.repliesTo(message(0x200))).containsExactly("96");
+  }
+
+  @Test
+  @DisplayName("B19 a request the handler has already answered never reaches the host")
+  void handlerDeclines() {
+    gateway.handler.onProcess =
+        context -> gateway.sender.sendResponseWithObservation(context, "61", null);
+
+    assertThat(gateway.repliesTo(message(0x200))).containsExactly("61");
+    verify(gateway.downstream, never()).send(any());
   }
 
   private static Executor rejecting() {
