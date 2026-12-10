@@ -17,7 +17,7 @@ class IsoTransactionExecutorWiringTest {
   @Test
   @DisplayName("TransactionProcessorParticipant and TransactionResponseParticipant use distinct executor beans")
   void processorAndResponseParticipants_useDistinctExecutorBeans() {
-    assertThat(TransactionProcessorParticipant.ISO_TRANSACTION_EXECUTOR)
+    assertThat(TransactionLifecycle.ISO_TRANSACTION_EXECUTOR)
         .isNotEqualTo(TransactionResponseParticipant.ISO_TRANSACTION_EXECUTOR);
   }
 }

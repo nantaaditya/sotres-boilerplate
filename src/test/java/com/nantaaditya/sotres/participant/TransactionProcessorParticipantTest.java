@@ -200,15 +200,11 @@ class TransactionProcessorParticipantTest {
         handlers,
         isoMessageLoggerHelper,
         isoResponseSender,
-        observationRegistry,
-        tracerHelper,
-        tracer,
         List.of(senderProtocolStrategy),
-        participantConfigurationProperties,
         isoMessageProperties,
-        executor,
-        bulkhead,
-        replyPolicy);
+        replyPolicy,
+        new TransactionLifecycle(observationRegistry, tracerHelper, tracer, executor, bulkhead,
+            participantConfigurationProperties));
   }
 
   private TransactionProcessorParticipant buildParticipant(
@@ -219,15 +215,11 @@ class TransactionProcessorParticipantTest {
         handlers,
         isoMessageLoggerHelper,
         isoResponseSender,
-        registry,
-        tracerHelper,
-        tracer,
         List.of(senderProtocolStrategy),
-        participantConfigurationProperties,
         isoMessageProperties,
-        executor,
-        bulkhead,
-        replyPolicy);
+        replyPolicy,
+        new TransactionLifecycle(registry, tracerHelper, tracer, executor, bulkhead,
+            participantConfigurationProperties));
   }
 
   @AfterEach
