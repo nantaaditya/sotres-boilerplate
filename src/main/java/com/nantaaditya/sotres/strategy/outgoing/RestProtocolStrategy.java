@@ -5,13 +5,13 @@ import com.nantaaditya.sotres.helper.IsoFieldHelper;
 import com.nantaaditya.sotres.helper.IsoFieldWriter;
 import com.nantaaditya.sotres.helper.IsoFields;
 import com.nantaaditya.sotres.helper.IsoResponseSender;
-import com.nantaaditya.sotres.helper.ObservationHelper;
 import com.nantaaditya.sotres.helper.TracerHelper;
 import com.nantaaditya.sotres.model.constant.ConfigGroup;
 import com.nantaaditya.sotres.model.constant.HeaderConstant;
 import com.nantaaditya.sotres.model.constant.IsoResponseCode;
 import com.nantaaditya.sotres.model.constant.OutgoingProtocol;
 import com.nantaaditya.sotres.model.dto.ParticipantContext;
+import com.nantaaditya.sotres.model.dto.ReplyDecision;
 import com.nantaaditya.sotres.model.dto.RequestContext;
 import com.nantaaditya.sotres.model.dto.ResponseContext;
 import com.nantaaditya.sotres.model.dto.TransactionException;
@@ -96,7 +96,7 @@ public class RestProtocolStrategy implements SenderProtocolStrategy {
         // decided on the issuer's own code, before mapping: the acquirer is left to reverse
         log.warn(AppLogMessage.message("#Transaction - response code {} is configured as silent, no ISO response sent for RRN {}",
             response.getResponseCode(), IsoFields.of(ctx.getIsoMessage()).rrn()));
-        ObservationHelper.observeResponse(ctx.getObservation(), response.getResponseCode(), null);
+        isoResponseSender.execute(ctx, new ReplyDecision.Silent(response.getResponseCode(), null));
       } else {
         // override response before sending ISO message when necessary
         ctx.getTransactionHandler().populateResponse(ctx);
@@ -127,6 +127,7 @@ public class RestProtocolStrategy implements SenderProtocolStrategy {
     if (!(throwable instanceof TransactionException e)) {
       // unknown error: no ISO response, the acquirer/switch drives the reversal
       log.error(AppLogMessage.message("#Transaction - skipping unknown exception").error(throwable));
+      isoResponseSender.execute(ctx, new ReplyDecision.Silent(null, null));
       return;
     }
 
@@ -135,6 +136,7 @@ public class RestProtocolStrategy implements SenderProtocolStrategy {
       log.error(AppLogMessage.message(
           "#Transaction - timeout for RRN {}, no ISO response sent (acquirer reverses)",
           IsoFields.of(ctx.getIsoMessage()).rrn()).error(throwable));
+      isoResponseSender.execute(ctx, new ReplyDecision.Silent(null, null));
       return;
     }
 

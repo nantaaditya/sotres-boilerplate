@@ -11,6 +11,7 @@ import static org.mockito.Mockito.when;
 
 import com.github.kpavlov.jreactive8583.iso.J8583MessageFactory;
 import com.nantaaditya.sotres.model.dto.ParticipantContext;
+import com.nantaaditya.sotres.model.dto.ReplyDecision;
 import com.nantaaditya.sotres.model.dto.RequestContext;
 import com.nantaaditya.sotres.model.dto.TransactionException;
 import com.nantaaditya.sotres.model.logger.JsonLogIsoMessage;
@@ -231,6 +232,52 @@ class IsoResponseSenderTest {
       isoResponseSender.sendResponseWithObservation(participantContext, "96", null);
 
       verify(channelHandlerContext).writeAndFlush(response);
+    }
+  }
+
+  @Nested
+  @DisplayName("execute(ParticipantContext, ReplyDecision)")
+  class Execute {
+
+    @Mock
+    private MessageFactoryHelper messageFactoryHelper;
+    @Mock
+    private IsoMessageLoggerHelper isoMessageLoggerHelper;
+    @Mock
+    private ObjectMapper objectMapper;
+    @Mock
+    private Observation observation;
+    @Mock
+    private ChannelHandlerContext channelHandlerContext;
+
+    private final ParticipantContext context = new ParticipantContext();
+    private IsoResponseSender isoResponseSender;
+
+    @BeforeEach
+    void setUp() {
+      isoResponseSender = new IsoResponseSender(messageFactoryHelper, isoMessageLoggerHelper, objectMapper);
+      context.onUpdate(channelHandlerContext, isoMessage, null, null, observation);
+    }
+
+    @Test
+    @DisplayName("a silent decision writes nothing")
+    void silent_writesNothing() {
+      isoResponseSender.execute(context, new ReplyDecision.Silent("68", null));
+
+      verify(channelHandlerContext, never()).writeAndFlush(any());
+      assertThat(context.isAnswered()).isFalse();
+    }
+
+    @Test
+    @DisplayName("a decision made after an answer was written is ignored, its failure still observed")
+    void decisionAfterAnswer_isIgnored() {
+      IllegalStateException failure = new IllegalStateException("boom");
+      context.markAnswered();
+
+      isoResponseSender.execute(context, new ReplyDecision.Answer("96", failure, reply -> { }));
+
+      verify(channelHandlerContext, never()).writeAndFlush(any());
+      verify(observation).error(failure);
     }
   }
 }

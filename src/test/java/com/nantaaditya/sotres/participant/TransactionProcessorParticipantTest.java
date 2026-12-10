@@ -1,6 +1,8 @@
 package com.nantaaditya.sotres.participant;
 
+import com.nantaaditya.sotres.model.dto.ReplyDecision;
 import com.nantaaditya.sotres.model.dto.InboundMessage;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -9,7 +11,6 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
@@ -456,8 +457,8 @@ class TransactionProcessorParticipantTest {
       TestObservationRegistryAssert.assertThat(registry)
           .hasObservationWithNameEqualTo(ObservationConstant.ISO_MESSAGE.getName())
           .that()
-          .hasBeenStopped()
-          .hasLowCardinalityKeyValue("responseCode", "92");
+          .hasBeenStopped();
+      verify(isoResponseSender).execute(any(), eq(new ReplyDecision.Silent("92", null)));
     }
   }
 
@@ -479,7 +480,8 @@ class TransactionProcessorParticipantTest {
 
       verify(routableHandler, never()).execute(any());
       verify(senderProtocolStrategy, never()).send(any(), any(), any());
-      verifyNoInteractions(isoResponseSender);
+      verify(isoResponseSender).execute(any(), eq(new ReplyDecision.Silent("92", null)));
+      verifyNoMoreInteractions(isoResponseSender);
     }
 
     @ParameterizedTest

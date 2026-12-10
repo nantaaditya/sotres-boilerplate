@@ -1,6 +1,7 @@
 package com.nantaaditya.sotres.helper;
 
 import com.nantaaditya.sotres.model.dto.ParticipantContext;
+import com.nantaaditya.sotres.model.dto.ReplyDecision;
 import com.nantaaditya.sotres.model.dto.RequestContext;
 import com.nantaaditya.sotres.model.logger.AppLogMessage;
 import com.nantaaditya.sotres.model.logger.JsonLogIsoMessage;
@@ -37,6 +38,31 @@ public class IsoResponseSender {
 
   public void sendResponseWithObservation(ParticipantContext context, String responseCode, Throwable throwable,
       Consumer<IsoMessage> responseConsumer) {
+    execute(context, new ReplyDecision.Answer(responseCode, throwable, responseConsumer));
+  }
+
+  /**
+   * The one place a decision about a message becomes a write. At most one reply is written per
+   * context: whatever is decided after a write was attempted is only logged.
+   */
+  public void execute(ParticipantContext context, ReplyDecision decision) {
+    if (context.isAnswered()) {
+      log.warn(AppLogMessage.message("#Transaction - already answered, nothing more is written")
+          .error(decision.cause()));
+      if (decision.cause() != null) {
+        context.getObservation().error(decision.cause());
+      }
+      return;
+    }
+
+    switch (decision) {
+      case ReplyDecision.Silent silent ->
+          ObservationHelper.observeResponse(context.getObservation(), silent.observedCode(), silent.cause());
+      case ReplyDecision.Answer answer -> write(context, answer);
+    }
+  }
+
+  private void write(ParticipantContext context, ReplyDecision.Answer answer) {
     RequestContext requestContext = context.getRequestContext();
     // the message type alone decides for a reply: the request context may not have been built
     if (IsoFieldHelper.isMTIResponse(context.getIsoMessage().getType())
@@ -44,24 +70,20 @@ public class IsoResponseSender {
       // this inbound message was already a reply to something we sent via EnhancedIsoClient
       // (CALLBACK mode) — there is no one on the switch side waiting for a reply-to-a-reply.
       log.debug(AppLogMessage.message("#Transaction - callback-mode response, skipping ISO reply"));
-      ObservationHelper.observeResponse(context.getObservation(), responseCode, throwable);
+      ObservationHelper.observeResponse(context.getObservation(), answer.code(), answer.cause());
       return;
     }
 
-    IsoMessage request = context.getIsoMessage();
-    IsoMessage response = createResponse(request);
+    IsoMessage response = createResponse(context.getIsoMessage());
+    answer.writer().accept(response);
 
-    responseConsumer.accept(response);
-
-    Observation observation = context.getObservation();
-    publishIsoEvent(observation, response, ISO_RESPONSE_EVENT, IsoMessageLoggerHelper.OUTGOING_ISO);
-
+    publishIsoEvent(context.getObservation(), response, ISO_RESPONSE_EVENT, IsoMessageLoggerHelper.OUTGOING_ISO);
     isoMessageLoggerHelper.logIsoMessage(response, IsoMessageLoggerHelper.OUTGOING_ISO);
 
-    ChannelHandlerContext channelHandlerContext = context.getChannelHandlerContext();
-    channelHandlerContext.writeAndFlush(response);
+    context.markAnswered();
+    context.getChannelHandlerContext().writeAndFlush(response);
 
-    ObservationHelper.observeResponse(context.getObservation(), responseCode, throwable);
+    ObservationHelper.observeResponse(context.getObservation(), answer.code(), answer.cause());
   }
 
   public void sendResponseWithObservation(ParticipantContext context, String responseCode, Throwable throwable) {

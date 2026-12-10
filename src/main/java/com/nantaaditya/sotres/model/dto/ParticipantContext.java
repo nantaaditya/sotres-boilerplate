@@ -15,6 +15,11 @@ public class ParticipantContext {
   private AbstractTransactionHandler transactionHandler;
   private ChannelHandlerContext channelHandlerContext;
   private Observation observation;
+  private boolean answered;
+
+  public void markAnswered() {
+    this.answered = true;
+  }
 
   public void onUpdate(
       ChannelHandlerContext ctx, IsoMessage isoMessage,

@@ -14,6 +14,7 @@ import com.nantaaditya.sotres.model.constant.IsoResponseCode;
 import com.nantaaditya.sotres.model.constant.ManagerConstant;
 import com.nantaaditya.sotres.model.dto.InboundMessage;
 import com.nantaaditya.sotres.model.dto.ParticipantContext;
+import com.nantaaditya.sotres.model.dto.ReplyDecision;
 import com.nantaaditya.sotres.model.dto.RequestContext;
 import com.nantaaditya.sotres.model.dto.ResponseContext;
 import com.nantaaditya.sotres.model.logger.AppLogMessage;
@@ -178,7 +179,9 @@ public class TransactionProcessorParticipant {
           fields.selector(), fields.rrn(), code));
       isoMessageLoggerHelper.logIsoMessage(isoMessage, IsoMessageLoggerHelper.INCOMING_ISO);
       ObservationHelper.createTransactionContext(observation, fields.rrn(), fields.isoFeature());
-      ObservationHelper.observeResponse(observation, code, null);
+      ParticipantContext participantContext = new ParticipantContext();
+      participantContext.onUpdate(null, isoMessage, null, null, observation);
+      isoResponseSender.execute(participantContext, new ReplyDecision.Silent(code, null));
     } finally {
       observation.stop();
       span.end();
@@ -293,14 +296,14 @@ public class TransactionProcessorParticipant {
     try {
       log.error(AppLogMessage.message("#Transaction - {}, shedding RRN {}", reason,
           readableRrn(isoMessage)).error(cause));
+      ParticipantContext participantContext = new ParticipantContext();
+      participantContext.onUpdate(ctx, isoMessage, null, null, observation);
       // only a request has someone waiting for an answer; a reply is dropped
       if (IsoFieldHelper.isMTIRequest(isoMessage.getType())) {
-        ParticipantContext participantContext = new ParticipantContext();
-        participantContext.onUpdate(ctx, isoMessage, null, null, observation);
         isoResponseSender.sendResponseWithObservation(
             participantContext, IsoResponseCode.SYSTEM_MALFUNCTION.getCode(), cause);
       } else {
-        observation.error(cause);
+        isoResponseSender.execute(participantContext, new ReplyDecision.Silent(null, cause));
       }
     } catch (RuntimeException failure) {
       log.error(AppLogMessage.message("#Transaction - shedding failed").error(failure));

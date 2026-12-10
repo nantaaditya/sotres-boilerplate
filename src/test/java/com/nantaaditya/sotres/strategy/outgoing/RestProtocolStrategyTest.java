@@ -1,7 +1,9 @@
 package com.nantaaditya.sotres.strategy.outgoing;
 
 import java.util.Map;
+import com.nantaaditya.sotres.model.dto.ReplyDecision;
 import com.nantaaditya.sotres.helper.IsoFieldWriter;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -13,7 +15,6 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
 import com.nantaaditya.sotres.model.constant.ConfigGroup;
 import static org.mockito.Mockito.when;
 
@@ -146,7 +147,8 @@ class RestProtocolStrategyTest {
 
     strategy.handleResponse(participantCtx);
 
-    verifyNoInteractions(isoResponseSender);
+    verify(isoResponseSender).execute(participantCtx, new ReplyDecision.Silent("Q1", null));
+    verifyNoMoreInteractions(isoResponseSender);
     verify(transactionHandler, never()).populateResponse(any());
   }
 

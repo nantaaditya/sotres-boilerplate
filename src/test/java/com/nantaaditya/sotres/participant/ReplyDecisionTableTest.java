@@ -96,15 +96,13 @@ class ReplyDecisionTableTest {
     assertThat(gateway.repliesTo(message(0x200))).containsExactly("91");
   }
 
-  // Known defect, recorded as it is today: the strategy's catch answers 96 without knowing that an
-  // answer already went out.
   @Test
-  @DisplayName("B6a a host answer that fails after being written is followed by a second 96")
+  @DisplayName("B6a a host answer that fails after being written is not answered again")
   void hostAnswerFailsAfterWrite() {
     gateway.writeFails = true;
     gateway.downstreamAnswers("00");
 
-    assertThat(gateway.repliesTo(message(0x200))).containsExactly("00", "96");
+    assertThat(gateway.repliesTo(message(0x200))).containsExactly("00");
   }
 
   @Test
