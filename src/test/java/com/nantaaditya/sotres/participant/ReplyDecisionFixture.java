@@ -129,15 +129,14 @@ class ReplyDecisionFixture {
 
     IsoResponseSender sender = new IsoResponseSender(FACTORY, messageLogger, new ObjectMapper());
     RestProtocolStrategy strategy = new RestProtocolStrategy(downstream, tracerHelper);
-    TransactionReplyPolicy policy =
-        new TransactionReplyPolicy(properties, sender, new IsoFieldWriter(FACTORY));
     HealthCheckHelper healthCheck = new HealthCheckHelper();
     healthCheck.setIsSignedOn(signedOn);
+    TransactionReplyPolicy policy = new TransactionReplyPolicy(
+        properties, sender, new IsoFieldWriter(FACTORY), healthCheck);
 
     return new TransactionProcessorParticipant(properties, List.of(handler), messageLogger, sender,
         ObservationRegistry.NOOP, tracerHelper, Tracer.NOOP, List.of(strategy), pools,
-        isoMessageProperties, executor, new Semaphore(bulkheadPermits), healthCheck,
-        policy);
+        isoMessageProperties, executor, new Semaphore(bulkheadPermits), policy);
   }
 
   static class StubHandler extends AbstractTransactionHandler {

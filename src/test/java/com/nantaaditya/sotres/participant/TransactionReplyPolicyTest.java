@@ -13,6 +13,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
+import com.nantaaditya.sotres.helper.HealthCheckHelper;
 import com.nantaaditya.sotres.helper.IsoFieldWriter;
 import com.nantaaditya.sotres.helper.IsoFields;
 import com.nantaaditya.sotres.helper.IsoResponseSender;
@@ -47,6 +48,8 @@ class TransactionReplyPolicyTest {
   @Mock
   private IsoFieldWriter isoFieldWriter;
   @Mock
+  private HealthCheckHelper healthCheckHelper;
+  @Mock
   private ParticipantContext participantCtx;
   @Mock
   private AbstractTransactionHandler transactionHandler;
@@ -62,7 +65,8 @@ class TransactionReplyPolicyTest {
 
   @BeforeEach
   void setUp() {
-    policy = new TransactionReplyPolicy(systemPropertiesService, isoResponseSender, isoFieldWriter);
+    policy = new TransactionReplyPolicy(
+        systemPropertiesService, isoResponseSender, isoFieldWriter, healthCheckHelper);
 
     requestContext = new RequestContext();
     requestContext.setRrn("rrn-001");

@@ -1,5 +1,6 @@
 package com.nantaaditya.sotres.participant;
 
+import com.nantaaditya.sotres.helper.HealthCheckHelper;
 import com.nantaaditya.sotres.helper.IsoFieldHelper;
 import com.nantaaditya.sotres.helper.IsoFieldWriter;
 import com.nantaaditya.sotres.helper.IsoFields;
@@ -12,19 +13,21 @@ import com.nantaaditya.sotres.model.dto.ReplyDecision;
 import com.nantaaditya.sotres.model.dto.TransactionException;
 import com.nantaaditya.sotres.model.logger.AppLogMessage;
 import com.nantaaditya.sotres.service.internal.SystemPropertiesService;
+import com.solab.iso8583.IsoMessage;
 import com.solab.iso8583.IsoType;
 import io.netty.handler.timeout.ReadTimeoutException;
 import java.net.SocketTimeoutException;
 import java.net.http.HttpTimeoutException;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.TimeoutException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.log4j.Log4j2;
 import org.springframework.stereotype.Component;
 
 /**
- * Decides what the acquirer is told once a transaction has been sent to a host, whatever protocol
- * carried it.
+ * Decides what the acquirer is told about a transaction message, from intake to the host's answer,
+ * whatever protocol carries it.
  *
  * <p>When sending fails ({@link #fail}):
  * <ul>
@@ -44,6 +47,53 @@ public class TransactionReplyPolicy {
   private final SystemPropertiesService systemPropertiesService;
   private final IsoResponseSender isoResponseSender;
   private final IsoFieldWriter isoFieldWriter;
+  private final HealthCheckHelper healthCheckHelper;
+
+  /**
+   * Why a message must be refused before any work, if it must. Only requests are refused: replies
+   * still pass, what we sent may already have been processed.
+   */
+  public Optional<IsoResponseCode> refusalFor(IsoMessage isoMessage) {
+    if (!IsoFieldHelper.isMTIRequest(isoMessage.getType())) {
+      return Optional.empty();
+    }
+    if (!healthCheckHelper.isSignedOn()) {
+      return Optional.of(IsoResponseCode.LINK_DOWN);
+    }
+    IsoFields fields = IsoFields.of(isoMessage);
+    boolean wellFormed = fields.hasNumericAmount()
+        && fields.hasProductIndicator()
+        && fields.hasReadableFee();
+    return wellFormed ? Optional.empty() : Optional.of(IsoResponseCode.FORMAT_ERROR);
+  }
+
+  public void refuse(ParticipantContext ctx, IsoResponseCode code) {
+    isoResponseSender.sendResponseWithObservation(ctx, code.getCode(), null);
+  }
+
+  /** Nothing is registered for this message. A response is never answered. */
+  public void unroutable(ParticipantContext ctx) {
+    String code = IsoResponseCode.UNABLE_TO_ROUTE_TRANSACTION.getCode();
+    if (IsoFieldHelper.isMTIResponse(ctx.getIsoMessage().getType())) {
+      isoResponseSender.execute(ctx, new ReplyDecision.Silent(code, null));
+      return;
+    }
+    isoResponseSender.sendResponseWithObservation(ctx, code, null);
+  }
+
+  /** No capacity to run the transaction. */
+  public void saturated(ParticipantContext ctx) {
+    isoResponseSender.sendResponseWithObservation(ctx, IsoResponseCode.SYSTEM_MALFUNCTION.getCode(), null);
+  }
+
+  /** The transaction never started. Only a request has someone waiting for an answer. */
+  public void notStarted(ParticipantContext ctx, Throwable cause) {
+    if (IsoFieldHelper.isMTIRequest(ctx.getIsoMessage().getType())) {
+      isoResponseSender.sendResponseWithObservation(ctx, IsoResponseCode.SYSTEM_MALFUNCTION.getCode(), cause);
+      return;
+    }
+    isoResponseSender.execute(ctx, new ReplyDecision.Silent(null, cause));
+  }
 
   /** The host answered: map its result onto the 0210, or stay silent. */
   public void answer(ParticipantContext ctx) {

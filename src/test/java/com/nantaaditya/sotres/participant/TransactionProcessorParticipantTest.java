@@ -1,7 +1,9 @@
 package com.nantaaditya.sotres.participant;
 
+import com.nantaaditya.sotres.helper.IsoFieldWriter;
 import com.nantaaditya.sotres.model.dto.ReplyDecision;
 import com.nantaaditya.sotres.model.dto.InboundMessage;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -98,7 +100,6 @@ class TransactionProcessorParticipantTest {
   private ParticipantConfigurationProperties participantConfigurationProperties;
   @Mock
   private SenderProtocolStrategy senderProtocolStrategy;
-  @Mock
   private TransactionReplyPolicy replyPolicy;
   @Mock
   private IsoMessage msg;
@@ -127,6 +128,11 @@ class TransactionProcessorParticipantTest {
 
     when(isoMessageProperties.outgoingProtocol()).thenReturn(OutgoingProtocol.REST);
     when(senderProtocolStrategy.getProtocol()).thenReturn(OutgoingProtocol.REST);
+    // intake decisions run for real against the mocked sender; host outcomes are stubbed out
+    replyPolicy = spy(new TransactionReplyPolicy(
+        systemPropertiesService, isoResponseSender, mock(IsoFieldWriter.class), healthCheckHelper));
+    lenient().doNothing().when(replyPolicy).answer(any());
+    lenient().doNothing().when(replyPolicy).fail(any(), any());
     when(participantConfigurationProperties.getPool(ManagerConstant.TRANSACTION)).thenReturn(
         config);
 
@@ -202,7 +208,7 @@ class TransactionProcessorParticipantTest {
         isoMessageProperties,
         executor,
         bulkhead,
-        healthCheckHelper, replyPolicy);
+        replyPolicy);
   }
 
   private TransactionProcessorParticipant buildParticipant(
@@ -221,7 +227,7 @@ class TransactionProcessorParticipantTest {
         isoMessageProperties,
         executor,
         bulkhead,
-        healthCheckHelper, replyPolicy);
+        replyPolicy);
   }
 
   @AfterEach

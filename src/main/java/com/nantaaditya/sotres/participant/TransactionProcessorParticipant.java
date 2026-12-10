@@ -1,7 +1,5 @@
 package com.nantaaditya.sotres.participant;
 
-import com.nantaaditya.sotres.helper.HealthCheckHelper;
-import com.nantaaditya.sotres.helper.IsoFieldHelper;
 import com.nantaaditya.sotres.helper.IsoFields;
 import com.nantaaditya.sotres.helper.IsoMessageLoggerHelper;
 import com.nantaaditya.sotres.helper.IsoObservationContext;
@@ -14,7 +12,6 @@ import com.nantaaditya.sotres.model.constant.IsoResponseCode;
 import com.nantaaditya.sotres.model.constant.ManagerConstant;
 import com.nantaaditya.sotres.model.dto.InboundMessage;
 import com.nantaaditya.sotres.model.dto.ParticipantContext;
-import com.nantaaditya.sotres.model.dto.ReplyDecision;
 import com.nantaaditya.sotres.model.dto.RequestContext;
 import com.nantaaditya.sotres.model.dto.ResponseContext;
 import com.nantaaditya.sotres.model.logger.AppLogMessage;
@@ -72,7 +69,6 @@ public class TransactionProcessorParticipant {
   // wait for a bulkhead permit, up to the transaction's whole life budget (flightQueueTimeOut)
   private final long inFlightAcquireTimeoutMs;
   private final IsoMessageProperties isoMessageProperties;
-  private final HealthCheckHelper healthCheckHelper;
   private final TransactionReplyPolicy replyPolicy;
 
   public TransactionProcessorParticipant(SystemPropertiesService systemPropertiesService,
@@ -84,7 +80,7 @@ public class TransactionProcessorParticipant {
       IsoMessageProperties isoMessageProperties,
       @Lazy @Qualifier(ISO_TRANSACTION_EXECUTOR) Executor isoTransactionExecutor,
       @Qualifier(ISO_TRANSACTION_BULKHEAD) Semaphore inFlightBulkhead,
-      HealthCheckHelper healthCheckHelper, TransactionReplyPolicy replyPolicy) {
+      TransactionReplyPolicy replyPolicy) {
 
     rejectDuplicateSelectors(transactionHandlers);
 
@@ -100,7 +96,6 @@ public class TransactionProcessorParticipant {
     this.isoMessageProperties = isoMessageProperties;
     this.isoTransactionExecutor = isoTransactionExecutor;
     this.inFlightBulkhead = inFlightBulkhead;
-    this.healthCheckHelper = healthCheckHelper;
 
     this.inFlightAcquireTimeoutMs = participantConfigurationProperties.getPool(ManagerConstant.TRANSACTION)
         .flightQueueTimeOut();
@@ -143,7 +138,7 @@ public class TransactionProcessorParticipant {
         return;
       }
 
-      Optional<IsoResponseCode> refusal = findRefusal(isoMessage);
+      Optional<IsoResponseCode> refusal = replyPolicy.refusalFor(isoMessage);
       if (refusal.isPresent()) {
         handedOver = true;
         refuse(ctx, isoMessage, observation, span, refusal.get());
@@ -184,26 +179,11 @@ public class TransactionProcessorParticipant {
       ObservationHelper.createTransactionContext(observation, fields.rrn(), fields.isoFeature());
       ParticipantContext participantContext = new ParticipantContext();
       participantContext.onUpdate(null, isoMessage, null, null, observation);
-      isoResponseSender.execute(participantContext, new ReplyDecision.Silent(code, null));
+      replyPolicy.unroutable(participantContext);
     } finally {
       observation.stop();
       span.end();
     }
-  }
-
-  // only requests are refused: replies still pass, what we sent may already have been processed
-  private Optional<IsoResponseCode> findRefusal(IsoMessage isoMessage) {
-    if (!IsoFieldHelper.isMTIRequest(isoMessage.getType())) {
-      return Optional.empty();
-    }
-    if (!healthCheckHelper.isSignedOn()) {
-      return Optional.of(IsoResponseCode.LINK_DOWN);
-    }
-    IsoFields fields = IsoFields.of(isoMessage);
-    boolean wellFormed = fields.hasNumericAmount()
-        && fields.hasProductIndicator()
-        && fields.hasReadableFee();
-    return wellFormed ? Optional.empty() : Optional.of(IsoResponseCode.FORMAT_ERROR);
   }
 
   private void refuse(ChannelHandlerContext ctx, IsoMessage isoMessage,
@@ -215,7 +195,7 @@ public class TransactionProcessorParticipant {
       isoMessageLoggerHelper.logIsoMessage(isoMessage, IsoMessageLoggerHelper.INCOMING_ISO);
       ParticipantContext participantContext = new ParticipantContext();
       participantContext.onUpdate(ctx, isoMessage, null, null, observation);
-      isoResponseSender.sendResponseWithObservation(participantContext, code.getCode(), null);
+      replyPolicy.refuse(participantContext, code);
     } finally {
       observation.stop();
       span.end();
@@ -247,7 +227,7 @@ public class TransactionProcessorParticipant {
       if (maybeHandler.isEmpty()) {
         log.warn(AppLogMessage.message("#Transaction - skipping unknown transaction handler {}", requestContext.getSelector()));
         participantContext.onUpdate(ctx, isoMessage, null, requestContext, observation);
-        isoResponseSender.sendResponseWithObservation(participantContext, IsoResponseCode.UNABLE_TO_ROUTE_TRANSACTION.getCode(), null);
+        replyPolicy.unroutable(participantContext);
         return;
       }
 
@@ -257,7 +237,7 @@ public class TransactionProcessorParticipant {
       acquired = inFlightBulkhead.tryAcquire(inFlightAcquireTimeoutMs, TimeUnit.MILLISECONDS);
       if (!acquired) {
         log.error(AppLogMessage.message("#Transaction - in-flight bulkhead saturated, shedding RRN {}", requestContext.getRrn()));
-        isoResponseSender.sendResponseWithObservation(participantContext, IsoResponseCode.SYSTEM_MALFUNCTION.getCode(), null);
+        replyPolicy.saturated(participantContext);
         return;
       }
 
@@ -290,7 +270,7 @@ public class TransactionProcessorParticipant {
     }
   }
 
-  // the transaction never started: answer on the message thread instead of running it there.
+  // the transaction never started: reply on the message thread instead of running it there.
   // Never throws: the message may be the very reason it never started, and the observation and
   // the span must end either way.
   private void shed(ChannelHandlerContext ctx, IsoMessage isoMessage, RuntimeException cause,
@@ -301,13 +281,7 @@ public class TransactionProcessorParticipant {
           readableRrn(isoMessage)).error(cause));
       ParticipantContext participantContext = new ParticipantContext();
       participantContext.onUpdate(ctx, isoMessage, null, null, observation);
-      // only a request has someone waiting for an answer; a reply is dropped
-      if (IsoFieldHelper.isMTIRequest(isoMessage.getType())) {
-        isoResponseSender.sendResponseWithObservation(
-            participantContext, IsoResponseCode.SYSTEM_MALFUNCTION.getCode(), cause);
-      } else {
-        isoResponseSender.execute(participantContext, new ReplyDecision.Silent(null, cause));
-      }
+      replyPolicy.notStarted(participantContext, cause);
     } catch (RuntimeException failure) {
       log.error(AppLogMessage.message("#Transaction - shedding failed").error(failure));
     } finally {
