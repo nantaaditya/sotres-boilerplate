@@ -33,7 +33,7 @@ public class IsoResponseSender {
     IsoMessage response = createResponse(request);
     setResponseCode(response, responseCode);
     isoMessageLoggerHelper.logIsoMessage(response, IsoMessageLoggerHelper.OUTGOING_ISO);
-    context.writeAndFlush(response);
+    writeReply(context, response);
   }
 
   public void sendResponseWithObservation(ParticipantContext context, String responseCode, Throwable throwable,
@@ -81,7 +81,7 @@ public class IsoResponseSender {
     isoMessageLoggerHelper.logIsoMessage(response, IsoMessageLoggerHelper.OUTGOING_ISO);
 
     context.markAnswered();
-    context.getChannelHandlerContext().writeAndFlush(response);
+    writeReply(context.getChannelHandlerContext(), response);
 
     ObservationHelper.observeResponse(context.getObservation(), answer.code(), answer.cause());
   }
@@ -104,6 +104,19 @@ public class IsoResponseSender {
     } catch (JacksonException e) {
       log.error(AppLogMessage.message("#IsoField - failed to log iso message").error(e));
     }
+  }
+
+  // the write completes later on the event loop: without the listener a lost reply leaves no trace
+  private void writeReply(ChannelHandlerContext channel, IsoMessage response) {
+    channel.writeAndFlush(response).addListener(future -> {
+      if (!future.isSuccess()) {
+        IsoFields fields = IsoFields.of(response);
+        log.error(AppLogMessage.message(
+            "#IsoResponse - reply was not written, MTI {}, STAN {}, RRN {}, response code {}",
+            Integer.toHexString(response.getType()), fields.stan(), fields.rrn(), fields.responseCode())
+            .error(future.cause()));
+      }
+    });
   }
 
   private void setResponseCode(IsoMessage isoMessage, String responseCode) {

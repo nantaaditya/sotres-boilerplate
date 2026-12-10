@@ -36,6 +36,7 @@ import io.micrometer.observation.Observation;
 import io.micrometer.observation.ObservationRegistry;
 import io.micrometer.tracing.Span;
 import io.micrometer.tracing.Tracer;
+import io.netty.channel.ChannelFuture;
 import io.netty.channel.ChannelHandlerContext;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -111,7 +112,7 @@ class ReplyDecisionFixture {
       if (writeFails) {
         throw new IllegalStateException("channel closed after the write");
       }
-      return null;
+      return mock(ChannelFuture.class);
     }).when(channel).writeAndFlush(any());
     return channel;
   }
