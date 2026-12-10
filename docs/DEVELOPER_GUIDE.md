@@ -224,7 +224,7 @@ One Spring-Retry `RetryTemplate` per entry (`RetryTemplateConfiguration`), keyed
 | `management.tracing.baggage.*` | `x-request-id` | Baggage correlated into MDC; `TracerHelper.setBaggage` writes it. |
 | `management.tracing.propagation.type` | `w3c, b3, b3_multi` | Header formats accepted/emitted. |
 | `apps.log.enable-metric-log` | `true` | Gates `ObservationListener` (the `#Observation - start/event/stop` log lines). |
-| `apps.log.enable-trace-log` | `true` | Gates `TraceLogConfiguration` (HTTP exchange logging). |
+| `apps.log.enable-trace-log` | `true` | Gates `TraceLogConfiguration` (HTTP exchange logging). Exchanges are only logged: `/actuator/httpexchanges` is always empty. |
 | `apps.log.enable-api-log` | `true` | Gates API request/response logging (Logbook). |
 | `apps.log.sensitive-field` | `cardNo` | Comma list of JSON keys masked in API/event logs (`LogProperties.isSensitiveFields`). Add every field that can carry a PAN or secret. |
 | `apps.log.log-format` | `json` | `json` or `text` — **the env var is named `APPS_LOG_LEVEL` but it selects the log *format*.** |
