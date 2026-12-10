@@ -76,6 +76,8 @@ public class BaseClient {
             )
         )
         .withHttpClientCustomizer(builder -> builder
+            // HttpClient resends on 429 and 503, POST included; resending is the RetryTemplate's call
+            .disableAutomaticRetries()
             .evictIdleConnections(TimeValue.ofMilliseconds(clientConfiguration.maxIdleTime()))
             .evictExpiredConnections()
         )
