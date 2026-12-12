@@ -1,6 +1,10 @@
 package com.nantaaditya.sotres.participant;
 
+import com.nantaaditya.sotres.helper.IsoFieldWriter;
+import com.nantaaditya.sotres.model.dto.ReplyDecision;
 import com.nantaaditya.sotres.model.dto.InboundMessage;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -9,7 +13,6 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
@@ -97,6 +100,7 @@ class TransactionProcessorParticipantTest {
   private ParticipantConfigurationProperties participantConfigurationProperties;
   @Mock
   private SenderProtocolStrategy senderProtocolStrategy;
+  private TransactionReplyPolicy replyPolicy;
   @Mock
   private IsoMessage msg;
   @Mock
@@ -124,6 +128,11 @@ class TransactionProcessorParticipantTest {
 
     when(isoMessageProperties.outgoingProtocol()).thenReturn(OutgoingProtocol.REST);
     when(senderProtocolStrategy.getProtocol()).thenReturn(OutgoingProtocol.REST);
+    // intake decisions run for real against the mocked sender; host outcomes are stubbed out
+    replyPolicy = spy(new TransactionReplyPolicy(
+        systemPropertiesService, isoResponseSender, mock(IsoFieldWriter.class), healthCheckHelper));
+    lenient().doNothing().when(replyPolicy).answer(any());
+    lenient().doNothing().when(replyPolicy).fail(any(), any());
     when(participantConfigurationProperties.getPool(ManagerConstant.TRANSACTION)).thenReturn(
         config);
 
@@ -191,16 +200,11 @@ class TransactionProcessorParticipantTest {
         handlers,
         isoMessageLoggerHelper,
         isoResponseSender,
-        observationRegistry,
-        tracerHelper,
-        tracer,
         List.of(senderProtocolStrategy),
-        participantConfigurationProperties,
         isoMessageProperties,
-        executor,
-        bulkhead,
-        healthCheckHelper
-    );
+        replyPolicy,
+        new TransactionLifecycle(observationRegistry, tracerHelper, tracer, executor, bulkhead,
+            participantConfigurationProperties));
   }
 
   private TransactionProcessorParticipant buildParticipant(
@@ -211,16 +215,11 @@ class TransactionProcessorParticipantTest {
         handlers,
         isoMessageLoggerHelper,
         isoResponseSender,
-        registry,
-        tracerHelper,
-        tracer,
         List.of(senderProtocolStrategy),
-        participantConfigurationProperties,
         isoMessageProperties,
-        executor,
-        bulkhead,
-        healthCheckHelper
-    );
+        replyPolicy,
+        new TransactionLifecycle(registry, tracerHelper, tracer, executor, bulkhead,
+            participantConfigurationProperties));
   }
 
   @AfterEach
@@ -430,14 +429,14 @@ class TransactionProcessorParticipantTest {
     }
 
     @Test
-    @DisplayName("a request ends in handleError with its observation stopped")
+    @DisplayName("a request ends in fail with its observation stopped")
     @SuppressWarnings("unchecked")
     void request_endsInHandleError() {
       when(msg.getType()).thenReturn(0x200);
 
       process(buildParticipant(List.of(routableHandler), new Semaphore(1), Runnable::run, registry));
 
-      verify(senderProtocolStrategy).handleError(any(ParticipantContext.class), any(NumberFormatException.class));
+      verify(replyPolicy).fail(any(ParticipantContext.class), any(NumberFormatException.class));
       TestObservationRegistryAssert.assertThat(registry)
           .hasObservationWithNameEqualTo(ObservationConstant.ISO_MESSAGE.getName())
           .that()
@@ -456,8 +455,8 @@ class TransactionProcessorParticipantTest {
       TestObservationRegistryAssert.assertThat(registry)
           .hasObservationWithNameEqualTo(ObservationConstant.ISO_MESSAGE.getName())
           .that()
-          .hasBeenStopped()
-          .hasLowCardinalityKeyValue("responseCode", "92");
+          .hasBeenStopped();
+      verify(isoResponseSender).execute(any(), eq(new ReplyDecision.Silent("92", null)));
     }
   }
 
@@ -479,7 +478,8 @@ class TransactionProcessorParticipantTest {
 
       verify(routableHandler, never()).execute(any());
       verify(senderProtocolStrategy, never()).send(any(), any(), any());
-      verifyNoInteractions(isoResponseSender);
+      verify(isoResponseSender).execute(any(), eq(new ReplyDecision.Silent("92", null)));
+      verifyNoMoreInteractions(isoResponseSender);
     }
 
     @ParameterizedTest
@@ -542,7 +542,7 @@ class TransactionProcessorParticipantTest {
     }
 
     @Test
-    @DisplayName("routes to handleError when the downstream send throws")
+    @DisplayName("routes to fail when the downstream send throws")
     @SuppressWarnings("unchecked")
     void onMessage_downstreamThrows_handledByHandleError() {
       when(msg.getType()).thenReturn(512);
@@ -555,12 +555,12 @@ class TransactionProcessorParticipantTest {
 
       process(p);
 
-      verify(senderProtocolStrategy)
-          .handleError(any(ParticipantContext.class), any(TransactionException.class));
+      verify(replyPolicy)
+          .fail(any(ParticipantContext.class), any(TransactionException.class));
     }
 
     @Test
-    @DisplayName("routes to handleError when the bulkhead acquire is interrupted")
+    @DisplayName("routes to fail when the bulkhead acquire is interrupted")
     @SuppressWarnings("unchecked")
     void onMessage_bulkheadInterrupted_handledByHandleError() throws InterruptedException {
       when(msg.getType()).thenReturn(512);
@@ -572,8 +572,8 @@ class TransactionProcessorParticipantTest {
       try {
         process(p);
 
-        verify(senderProtocolStrategy)
-            .handleError(any(ParticipantContext.class), any(InterruptedException.class));
+        verify(replyPolicy)
+            .fail(any(ParticipantContext.class), any(InterruptedException.class));
       } finally {
         Thread.interrupted(); // clear the flag set by handleTransaction so it doesn't leak
       }
@@ -848,7 +848,7 @@ class TransactionProcessorParticipantTest {
     }
 
     @Test
-    @DisplayName("downstream send throws a non-timeout TransactionException, routed to handleError")
+    @DisplayName("downstream send throws a non-timeout TransactionException, routed to fail")
     @SuppressWarnings("unchecked")
     void handleTransaction_downstreamThrows_stopsObservation() {
       when(msg.getType()).thenReturn(512);
@@ -865,7 +865,7 @@ class TransactionProcessorParticipantTest {
     }
 
     @Test
-    @DisplayName("bulkhead acquire interrupted, routed to handleError as an unknown throwable")
+    @DisplayName("bulkhead acquire interrupted, routed to fail as an unknown throwable")
     @SuppressWarnings("unchecked")
     void handleTransaction_bulkheadInterrupted_stopsObservation() throws InterruptedException {
       when(msg.getType()).thenReturn(512);
@@ -900,7 +900,7 @@ class TransactionProcessorParticipantTest {
     }
 
     @Test
-    @DisplayName("happy path: handler executes, downstream responds, handleResponse writes the reply")
+    @DisplayName("happy path: handler executes, downstream responds, answer writes the reply")
     @SuppressWarnings("unchecked")
     void handleTransaction_happyPath_stopsObservation() {
       when(msg.getType()).thenReturn(512);

@@ -7,6 +7,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -50,6 +51,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.retry.support.RetryTemplate;
@@ -204,6 +207,30 @@ class TransactionClientTest {
     ResponseContext ctx = transactionClient.send(buildRequest());
 
     assertThat(ctx.getResponseCode()).isEqualTo("96");
+  }
+
+  @ParameterizedTest(name = "HTTP {0}")
+  @ValueSource(ints = {429, 503})
+  @DisplayName("a POST is sent once, even on the statuses HttpClient would resend")
+  void send_retryableStatus_isSentOnce(int status) throws Exception {
+    wireMockServer.stubFor(
+        post(urlPathEqualTo("/api/payment"))
+            .willReturn(aResponse()
+                .withStatus(status)
+                .withHeader("Content-Type", "application/json")
+                .withBody("{}")));
+    when(systemPropertiesService.getProperty(ConfigGroup.PATH_MAPPING, "mapping"))
+        .thenReturn("20.00-NA:/api/payment");
+    when(jsltTransformationHelper.transform(eq(TemplateGroup.CLIENT_SPEC_REQUEST), anyString(), any()))
+        .thenReturn(objectMapper.readTree("{}"));
+    lenient().when(jsltTransformationHelper.transform(
+            eq(TemplateGroup.CLIENT_SPEC_RESPONSE), anyString(), any()))
+        .thenReturn(objectMapper.readTree("{\"response\":{\"code\":\"96\"}}"));
+
+    // a 503 ends in an exception, a 429 in a mapped answer; only the number of requests matters
+    catchThrowable(() -> transactionClient.send(buildRequest()));
+
+    wireMockServer.verify(1, postRequestedFor(urlPathEqualTo("/api/payment")));
   }
 
   @Test

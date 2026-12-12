@@ -7,10 +7,9 @@ import com.nantaaditya.sotres.model.logger.AppLogMessage;
 import com.nantaaditya.sotres.model.logger.JsonLogHttpRequest;
 import com.nantaaditya.sotres.model.logger.JsonLogHttpResponse;
 import com.nantaaditya.sotres.properties.LogProperties;
-import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Map.Entry;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.log4j.Log4j2;
@@ -28,11 +27,10 @@ public class TraceLogConfiguration implements HttpExchangeRepository {
 
   private final LogProperties logProperties;
   private final TracerHelper tracerHelper;
-  private final AtomicReference<HttpExchange> httpTrace = new AtomicReference<>();
 
   @Override
   public List<HttpExchange> findAll() {
-    return Collections.singletonList(httpTrace.get());
+    return List.of();
   }
 
   @Override
@@ -62,32 +60,20 @@ public class TraceLogConfiguration implements HttpExchangeRepository {
       );
     }
 
-    MultiValueMap<String, String> requestHeaders = new LinkedMultiValueMap<>();
-    for (Entry<String, List<String>> headers : request.getHeaders().entrySet()) {
-      if (isInternalHeader(headers.getKey())) {
-        maskHeader(requestHeaders, headers);
-      }
-    }
     JsonLogHttpRequest httpRequest = new JsonLogHttpRequest(
         request.getMethod(),
         getPath(request),
-        requestHeaders,
+        internalHeaders(request.getHeaders()),
         null
     );
 
     // response
-    MultiValueMap<String, String> responseHeaders = new LinkedMultiValueMap<>();
-    for (Entry<String, List<String>> headers : request.getHeaders().entrySet()) {
-      if (isInternalHeader(headers.getKey())) {
-        maskHeader(responseHeaders, headers);
-      }
-    }
     JsonLogHttpResponse httpResponse = new JsonLogHttpResponse(
         request.getMethod(),
         getPath(request),
         String.valueOf(response.getStatus()),
         String.format("%s ms", trace.getTimeTaken().toMillis()),
-        responseHeaders,
+        internalHeaders(response.getHeaders()),
         null
     );
 
@@ -103,6 +89,16 @@ public class TraceLogConfiguration implements HttpExchangeRepository {
   private boolean isInternalHeader(String headerKey) {
     return Stream.of(HeaderConstant.values())
         .anyMatch(h -> h.getHeader().equals(headerKey));
+  }
+
+  private MultiValueMap<String, String> internalHeaders(Map<String, List<String>> headers) {
+    MultiValueMap<String, String> internalHeaders = new LinkedMultiValueMap<>();
+    for (Entry<String, List<String>> header : headers.entrySet()) {
+      if (isInternalHeader(header.getKey())) {
+        maskHeader(internalHeaders, header);
+      }
+    }
+    return internalHeaders;
   }
 
   private void maskHeader(MultiValueMap<String, String> maskedHeaders,

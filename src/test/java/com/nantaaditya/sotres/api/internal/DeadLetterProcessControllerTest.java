@@ -2,6 +2,7 @@ package com.nantaaditya.sotres.api.internal;
 
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -19,6 +20,8 @@ import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -65,6 +68,18 @@ class DeadLetterProcessControllerTest {
         .andExpect(status().isOk());
 
     verify(deadLetterProcessService).remove(30);
+  }
+
+  @ParameterizedTest(name = "days={0}")
+  @ValueSource(strings = {"0", "-1"})
+  @DisplayName("DELETE / rejects a threshold below one day, which would delete everything")
+  void remove_daysBelowOne_isRejected(String days) throws Exception {
+    mockMvc.perform(delete("/internal-api/dead_letter_process").param("days", days))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.response.code").value("900"))
+        .andExpect(jsonPath("$.error.violations.days").exists());
+
+    verifyNoInteractions(deadLetterProcessService);
   }
 
   @Test

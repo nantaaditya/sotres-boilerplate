@@ -9,6 +9,7 @@ participant "ISO Server\n(switch/host)" as Server
 participant InboundDispatcher as Dispatcher
 participant InboundClassifier as Classifier
 participant "TransactionProcessor-\nParticipant" as TPP
+participant TransactionReplyPolicy as Policy
 participant IsoResponseSender as Sender
 
 App -> Client: sendWithCallback(request)
@@ -28,7 +29,8 @@ Registry --> Classifier: IsoCategory.SUCCESS
 Classifier --> Dispatcher: InboundMessage(CALLBACK_REPLY, SUCCESS)
 Dispatcher -> TPP: process(ctx, msg, inbound)
 TPP -> TPP: hand off, then build RequestContext\n(callbackResponse = true) and run the handler
-TPP -> Sender: sendResponseWithObservation(ctx, code, ...)
+TPP -> Policy: answer(participantContext)
+Policy -> Sender: sendResponseWithObservation(ctx, code, ...)
 note right of Sender #CCFFCC
   callbackResponse: nothing is written, only the
   observation is recorded. Nobody on the switch

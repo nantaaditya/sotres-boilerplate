@@ -1,13 +1,16 @@
 package com.nantaaditya.sotres.configuration;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.Mockito.when;
 
 import com.nantaaditya.sotres.helper.TracerHelper;
 import com.nantaaditya.sotres.properties.LogProperties;
+import com.nantaaditya.sotres.support.LogCapture;
 import java.net.URI;
 import java.time.Duration;
-import java.util.Collections;
+import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -39,9 +42,9 @@ class TraceLogConfigurationTest {
   }
 
   @Test
-  @DisplayName("findAll returns singleton list with null before any trace is added")
-  void findAll_returnsListWithNullInitially() {
-    assertThat(config.findAll()).hasSize(1).containsOnlyNulls();
+  @DisplayName("findAll is empty: exchanges are logged, never kept for the actuator endpoint")
+  void findAll_isEmpty() {
+    assertThat(config.findAll()).isEmpty();
   }
 
   @Test
@@ -53,7 +56,7 @@ class TraceLogConfigurationTest {
 
     config.add(trace);
 
-    assertThat(config.findAll()).containsOnlyNulls();
+    assertThat(config.findAll()).isEmpty();
   }
 
   @Test
@@ -67,22 +70,34 @@ class TraceLogConfigurationTest {
 
     config.add(trace);
 
-    assertThat(config.findAll()).containsOnlyNulls();
+    assertThat(config.findAll()).isEmpty();
   }
 
   @Test
-  @DisplayName("add processes request and response when enabled and path is not ignored")
-  void add_whenEnabledAndPathNotIgnored_processesWithoutException() {
+  @DisplayName("add logs the request headers and the response headers, each from its own side")
+  void add_whenEnabledAndPathNotIgnored_logsBothSides() {
     when(trace.getRequest()).thenReturn(request);
     when(trace.getResponse()).thenReturn(response);
     when(trace.getTimeTaken()).thenReturn(Duration.ofMillis(100));
     when(logProperties.enableTraceLog()).thenReturn(true);
     when(request.getUri()).thenReturn(URI.create("http://localhost/api/payment"));
-    when(request.getHeaders()).thenReturn(Collections.emptyMap());
+    when(request.getHeaders()).thenReturn(Map.of(
+        "x-client-id", List.of("acquirer"), "user-agent", List.of("curl")));
+    when(response.getHeaders()).thenReturn(Map.of(
+        "x-response-time", List.of("2026-12-10"), "content-type", List.of("application/json")));
     when(request.getMethod()).thenReturn("POST");
     when(response.getStatus()).thenReturn(200);
     when(logProperties.isIgnoredPath("/api/payment")).thenReturn(false);
 
-    config.add(trace);
+    try (LogCapture logs = LogCapture.start(TraceLogConfiguration.class)) {
+      config.add(trace);
+
+      await().untilAsserted(() -> assertThat(logs.appMessages())
+          .anySatisfy(message -> {
+            assertThat(message.getHttpRequest().headers()).containsOnlyKeys("x-client-id");
+            assertThat(message.getHttpResponse().headers()).containsOnlyKeys("x-response-time");
+          }));
+    }
+    assertThat(config.findAll()).isEmpty();
   }
 }

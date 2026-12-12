@@ -53,6 +53,8 @@ Secondary responsibilities:
               │  Participant,             │
               │  TransactionResponse-     │
               │  Participant              │
+              │  TransactionLifecycle,    │
+              │  TransactionReplyPolicy   │
               │  (virtual-thread          │
               │  executors)               │
               └─────────────┬─────────────┘
@@ -98,6 +100,9 @@ Secondary responsibilities:
 
 **Never block the Netty event loop**
 A transaction that goes to a handler is handed off from the ISO client's message thread onto a dedicated virtual-thread executor (`isoTransactionAsyncTaskExecutor`) before any blocking work — JSLT transform, JDBC, the outbound REST call — runs. That executor's rejection policy is deliberately `ABORT`, never `CALLER_RUNS`: under saturation, `CALLER_RUNS` would execute a full transaction on the event loop thread, stalling every ISO 8583 connection sharing it. A second, separate executor (`isoTransactionResponseAsyncTaskExecutor`) completes correlated responses so a fast completion never queues behind a slow in-flight transaction.
+
+**One reply decision per message**
+`TransactionReplyPolicy` decides what the acquirer is told, from an intake refusal to the host's answer, for any outbound protocol: a `SenderProtocolStrategy` only carries the transaction to the host. `IsoResponseSender` writes at most one reply per message. `TransactionLifecycle` owns tracing, the hand-off, the in-flight bulkhead and the cleanup. See [ADR-0005](docs/adr/0005-one-reply-decision-per-transaction-message.md).
 
 **Two correlation modes for outbound calls**
 `CorrelationRegistry` backs both `CALLBACK` (fire-and-forget; the reply is matched and delivered asynchronously) and `RESPONSE` (`EnhancedIsoClient.send()` blocks the calling virtual thread on a `CompletableFuture` until the matching reply arrives or times out) modes behind one Caffeine-backed primitive, so a late or duplicate reply is classified (`SUCCESS` / `LATE_RESPONSE` / `ORPHAN`) rather than silently dropped or double-processed.
@@ -162,7 +167,7 @@ src/main/java/com/nantaaditya/sotres/
 │   ├── logger/                     # Structured log message builders
 │   ├── request/                    # API request types
 │   └── response/                   # API response types
-├── participant/                    # ISO 8583 message listeners (Netty event-loop → virtual-thread handoff)
+├── participant/                    # ISO 8583 message listeners, transaction lifecycle and reply policy
 ├── properties/                     # @ConfigurationProperties bindings
 │   └── embedded/                   # Nested config records (per-key pools, retry, cache, bulkhead)
 ├── repository/                     # Spring Data JPA repositories

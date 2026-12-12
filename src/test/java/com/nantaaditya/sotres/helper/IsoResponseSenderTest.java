@@ -4,26 +4,35 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.github.kpavlov.jreactive8583.iso.J8583MessageFactory;
 import com.nantaaditya.sotres.model.dto.ParticipantContext;
+import com.nantaaditya.sotres.model.dto.ReplyDecision;
 import com.nantaaditya.sotres.model.dto.RequestContext;
 import com.nantaaditya.sotres.model.dto.TransactionException;
 import com.nantaaditya.sotres.model.logger.JsonLogIsoMessage;
+import com.nantaaditya.sotres.support.LogCapture;
 import com.solab.iso8583.IsoMessage;
+import com.solab.iso8583.IsoType;
 import com.solab.iso8583.IsoValue;
 import io.micrometer.observation.Observation;
 import io.netty.channel.ChannelHandlerContext;
+import io.netty.channel.DefaultChannelPromise;
+import io.netty.channel.embedded.EmbeddedChannel;
+import java.nio.channels.ClosedChannelException;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Answers;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -113,7 +122,7 @@ class IsoResponseSenderTest {
     private J8583MessageFactory j8583MessageFactory;
     @Mock
     private Observation observation;
-    @Mock
+    @Mock(answer = Answers.RETURNS_MOCKS)
     private ChannelHandlerContext channelHandlerContext;
     @Mock
     private IsoMessage response;
@@ -231,6 +240,102 @@ class IsoResponseSenderTest {
       isoResponseSender.sendResponseWithObservation(participantContext, "96", null);
 
       verify(channelHandlerContext).writeAndFlush(response);
+    }
+  }
+
+  @Nested
+  @DisplayName("execute(ParticipantContext, ReplyDecision)")
+  class Execute {
+
+    @Mock
+    private MessageFactoryHelper messageFactoryHelper;
+    @Mock
+    private IsoMessageLoggerHelper isoMessageLoggerHelper;
+    @Mock
+    private ObjectMapper objectMapper;
+    @Mock
+    private Observation observation;
+    @Mock(answer = Answers.RETURNS_MOCKS)
+    private ChannelHandlerContext channelHandlerContext;
+
+    private final ParticipantContext context = new ParticipantContext();
+    private IsoResponseSender isoResponseSender;
+
+    @BeforeEach
+    void setUp() {
+      isoResponseSender = new IsoResponseSender(messageFactoryHelper, isoMessageLoggerHelper, objectMapper);
+      context.onUpdate(channelHandlerContext, isoMessage, null, null, observation);
+    }
+
+    @Test
+    @DisplayName("a reply that cannot be written is logged with what identifies it")
+    void failedWrite_isLogged() {
+      IsoMessage reply = reply();
+      J8583MessageFactory factory = mock(J8583MessageFactory.class);
+      when(messageFactoryHelper.getDefaultMessageFactory()).thenReturn(factory);
+      when(factory.createResponse(isoMessage)).thenReturn(reply);
+      failWritesOf(reply);
+
+      assertFailureLogged(() -> isoResponseSender.execute(
+          context, new ReplyDecision.Answer("00", null, message -> { })));
+    }
+
+    @Test
+    @DisplayName("a network reply that cannot be written is logged too")
+    void failedNetworkWrite_isLogged() {
+      IsoMessage reply = reply();
+      J8583MessageFactory factory = mock(J8583MessageFactory.class);
+      when(messageFactoryHelper.getDefaultMessageFactory()).thenReturn(factory);
+      when(factory.createResponse(isoMessage)).thenReturn(reply);
+      failWritesOf(reply);
+
+      assertFailureLogged(() ->
+          isoResponseSender.sendResponse(channelHandlerContext, isoMessage, "00"));
+    }
+
+    private IsoMessage reply() {
+      IsoMessage reply = new IsoMessage();
+      reply.setType(0x210);
+      reply.setValue(11, "000042", IsoType.NUMERIC, 6);
+      reply.setValue(37, "000000000123", IsoType.ALPHA, 12);
+      return reply;
+    }
+
+    private void failWritesOf(IsoMessage reply) {
+      when(channelHandlerContext.writeAndFlush(reply)).thenReturn(
+          new DefaultChannelPromise(new EmbeddedChannel()).setFailure(new ClosedChannelException()));
+    }
+
+    private void assertFailureLogged(Runnable send) {
+      try (LogCapture logs = LogCapture.start()) {
+        send.run();
+
+        await().untilAsserted(() -> assertThat(logs.messages())
+            .anyMatch(message -> message.contains("reply was not written")
+                && message.contains("000000000123")
+                && message.contains("000042")));
+      }
+    }
+
+    @Test
+    @DisplayName("a silent decision writes nothing")
+    void silent_writesNothing() {
+      isoResponseSender.execute(context, new ReplyDecision.Silent("68", null));
+
+      verify(channelHandlerContext, never()).writeAndFlush(any());
+      assertThat(context.isAnswered()).isFalse();
+    }
+
+    @Test
+    @DisplayName("a decision made after an answer was written is ignored, its failure still observed")
+    void decisionAfterAnswer_isIgnored() {
+      IllegalStateException failure = new IllegalStateException("boom");
+      context.markAnswered();
+
+      isoResponseSender.execute(context, new ReplyDecision.Answer("96", failure, reply -> { }));
+
+      verify(channelHandlerContext, never()).writeAndFlush(any());
+      verify(observation).error(failure);
     }
   }
 }

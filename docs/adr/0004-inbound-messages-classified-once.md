@@ -8,6 +8,7 @@
 | **Service** | `sotres` (So-T-Res, ISO 8583 to REST API) |
 | **Branch** | `refactor/inbound-classification` against `master` |
 | **Diff scope** | all commits of the branch, no database migration |
+| **Superseded in part** | D5 and N6 name `SenderProtocolStrategy.handleError`, which ADR-0005 removed: the failure now reaches `TransactionReplyPolicy` |
 
 ---
 
