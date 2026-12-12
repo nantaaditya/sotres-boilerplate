@@ -212,6 +212,8 @@ One Spring-Retry `RetryTemplate` per entry (`RetryTemplateConfiguration`), keyed
 | `dead-letter-enabled` | `true` | Persist an exhausted call to `dead_letter_process`. Needs `max-attempt > 1` to have any effect. See [§11](#11-dead-letter-process-handler). |
 | `retryable-exceptions` | `…ResourceAccessException:true` | Comma list of `<fqcn>:<bool>`. `true` = whitelist, `false` = blacklist. If the whitelist is empty, everything not blacklisted is retried. **`ResourceAccessException` wraps connect/read timeouts**, so with `max-attempt > 1` timeouts *are* retried — combine with the idempotency point above. |
 
+The HTTP client never resends a request on its own (automatic retries are disabled, so a `429` or `503` reaches the caller once). Only this template resends, and only as far as `max-attempt` allows.
+
 ### 3.7 `management`, tracing, `apps.log`
 
 | Key | Default | Impact |
@@ -671,6 +673,8 @@ handlers claiming the same selector fail the startup with an `IllegalStateExcept
 ```
 validate(ctx)  →  process(ctx)  →  senderProtocolStrategy.send(...)  →  [handler.populateResponse(ctx)]  →  map DE39  →  [handler.responseFields(ctx)]  →  write ISO reply
 ```
+
+If the handler has already answered the acquirer when `execute` returns, the request is not sent to the host (see the error semantics table in §9.1).
 
 `ParticipantContext` gives you: `getIsoMessage()` (raw), `getRequestContext()` (parsed + `getSelector()`, `getTransaction()`, `getRrn()` …),
 `getResponseContext()` (only after the backend replied), `getObservation()`, `getChannelHandlerContext()`.

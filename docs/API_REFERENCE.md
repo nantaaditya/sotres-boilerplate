@@ -14,7 +14,7 @@ All endpoints use these optional headers for request tracking and correlation:
 | Header           | Mandatory/Optional/Conditional | Description                                          |
 |------------------|--------------------------------|------------------------------------------------------|
 | `x-client-id`    | O                              | Client identifier; echoed in response                |
-| `x-request-id`   | O                              | Request correlation ID; echoed in response           |
+| `x-request-id`   | O                              | Request correlation ID; echoed in response when sent. A missing or blank one is replaced by a generated ID that names the audit row and the logs, and is not echoed |
 | `x-request-time` | O                              | Client-side timestamp (ISO 8601); echoed in response |
 
 **Response headers** include:

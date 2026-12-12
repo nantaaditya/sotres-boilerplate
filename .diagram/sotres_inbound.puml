@@ -34,20 +34,25 @@ else accepted
   TPP -> TPP: build RequestContext, find handler by selector
   TPP -> Lifecycle: permit.tryAcquire() (in-flight bulkhead)
   TPP -> Handler: execute() [validate() then process()]
-  TPP -> Strategy: send(ctx, isoMessage, requestContext)
-  Strategy -> Client: send(requestContext)
-  Client -> Jslt: transform(CLIENT_SPEC_REQUEST)
-  Jslt --> Client: mapped JSON body
-  Client -> REST: POST /api/...
-  REST --> Client: 200 OK
-  Client -> Jslt: transform(CLIENT_SPEC_RESPONSE)
-  Jslt --> Client: ResponseContext
-  Client --> Strategy: ResponseContext
-  Strategy --> TPP: ResponseContext
-  TPP -> Policy: answer(participantContext)
-  Policy -> Handler: populateResponse(), responseFields()
-  Policy -> Sender: execute(Answer)
-  Sender -> Switch: 0210 (at most one reply per message)
+  alt the handler already answered (declined)
+    TPP -> TPP: log WARN and return
+    note right of TPP: the request is not sent to the host
+  else the handler did not answer
+    TPP -> Strategy: send(ctx, isoMessage, requestContext)
+    Strategy -> Client: send(requestContext)
+    Client -> Jslt: transform(CLIENT_SPEC_REQUEST)
+    Jslt --> Client: mapped JSON body
+    Client -> REST: POST /api/...
+    REST --> Client: 200 OK
+    Client -> Jslt: transform(CLIENT_SPEC_RESPONSE)
+    Jslt --> Client: ResponseContext
+    Client --> Strategy: ResponseContext
+    Strategy --> TPP: ResponseContext
+    TPP -> Policy: answer(participantContext)
+    Policy -> Handler: populateResponse(), responseFields()
+    Policy -> Sender: execute(Answer)
+    Sender -> Switch: 0210 (at most one reply per message)
+  end
   deactivate TPP
   Lifecycle -> Lifecycle: release permit, stop Observation, end Span
 end
