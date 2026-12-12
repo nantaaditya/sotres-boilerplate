@@ -23,7 +23,9 @@ public class ContextDTO {
 
   public void decorateContext(HttpServletRequest request, String contextPath) {
     this.clientId = request.getHeader(HeaderConstant.CLIENT_ID.getHeader());
-    this.requestId = request.getHeader(HeaderConstant.REQUEST_ID.getHeader());
+    String sentRequestId = request.getHeader(HeaderConstant.REQUEST_ID.getHeader());
+    this.requestId = (sentRequestId == null || sentRequestId.isBlank())
+        ? TsidHelper.generateStringId() : sentRequestId;
     this.method = request.getMethod();
     this.path = request.getRequestURI().replace(contextPath, "");
     this.requestTime = request.getHeader(HeaderConstant.REQUEST_TIME.getHeader());
@@ -34,10 +36,6 @@ public class ContextDTO {
     this.responseCode = responseMetadata.getCode();
     this.responseDescription = responseMetadata.getDescription();
     return this;
-  }
-
-  public String getRequestId() {
-    return Optional.ofNullable(requestId).orElse(TsidHelper.generateStringId());
   }
 
   public String getClientId() {
